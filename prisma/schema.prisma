@@ -1,0 +1,100 @@
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum AccountType {
+  CASH
+  BANK
+}
+
+enum TransactionType {
+  RECEIVED
+  PAYMENT
+}
+
+// Main Cash and Bank Accounts
+model Account {
+  id             String      @id @default(cuid())
+  name           String      @unique
+  accountType    AccountType
+  openingBalance Decimal     @default(0) @db.Decimal(14, 2)
+  openingDate    DateTime    @db.Date
+
+  openingBalanceVerified Boolean @default(false)
+  
+  isActive       Boolean     @default(true)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  transactions   Transaction[]
+  transfersSent  Transfer[]  @relation("TransferFrom")
+  transfersReceived Transfer[] @relation("TransferTo")
+}
+
+// Received and Payment Particulars
+model Particular {
+  id          String          @id @default(cuid())
+  name        String
+  type        TransactionType
+  isActive    Boolean         @default(true)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  transactions Transaction[]
+
+  @@unique([name, type])
+  @@index([type, isActive])
+}
+
+// Daily Received and Payment Entries
+model Transaction {
+  id              String          @id @default(cuid())
+  transactionDate DateTime        @db.Date
+  type            TransactionType
+  amount          Decimal         @db.Decimal(14, 2)
+
+  accountId       String
+  particularId    String
+
+  narration       String?
+  reference       String?
+
+  account         Account         @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  particular      Particular      @relation(fields: [particularId], references: [id], onDelete: Restrict)
+
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([transactionDate, type])
+  @@index([accountId, transactionDate])
+  @@index([particularId, transactionDate])
+}
+
+// One record handles both sides of a transfer
+model Transfer {
+  id             String   @id @default(cuid())
+  transferDate   DateTime @db.Date
+  amount         Decimal  @db.Decimal(14, 2)
+
+  fromAccountId  String
+  toAccountId    String
+
+  narration      String?
+  reference      String?
+
+  fromAccount    Account  @relation("TransferFrom", fields: [fromAccountId], references: [id], onDelete: Restrict)
+  toAccount      Account  @relation("TransferTo", fields: [toAccountId], references: [id], onDelete: Restrict)
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([transferDate])
+  @@index([fromAccountId, transferDate])
+  @@index([toAccountId, transferDate])
+}

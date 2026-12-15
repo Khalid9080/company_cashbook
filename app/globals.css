@@ -24,3 +24,229 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+
+
+/* ==========================================
+   XO CASHBOOK - GLOBAL CUSTOM DESIGN
+========================================== */
+
+
+
+
+
+
+
+
+/* ==========================================
+   XO CASHBOOK - FULLCALENDAR CUSTOM DESIGN
+========================================== */
+
+.cashbook-calendar .fc {
+  --fc-border-color: #e8edf3;
+  --fc-page-bg-color: #ffffff;
+  --fc-neutral-bg-color: #f8fafc;
+  --fc-today-bg-color: #f3f5ff;
+
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.cashbook-calendar .fc .fc-scrollgrid {
+  border: 1px solid #e8edf3;
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.cashbook-calendar .fc .fc-col-header-cell {
+  background: #f8fafc;
+}
+
+.cashbook-calendar .fc .fc-col-header-cell-cushion {
+  padding: 13px 6px;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  text-decoration: none;
+}
+
+.cashbook-calendar .fc .fc-daygrid-day-frame {
+  min-height: 148px;
+  transition: background 0.15s ease;
+}
+
+.cashbook-calendar .fc .fc-daygrid-day:hover {
+  background: #fafbff;
+}
+
+.cashbook-calendar .fc .fc-daygrid-day-number {
+  padding: 8px 10px;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.cashbook-calendar .fc .fc-day-today {
+  background: #f5f6ff !important;
+}
+
+.cashbook-calendar .fc .fc-day-today .fc-daygrid-day-number {
+  color: #4f46e5;
+}
+
+.cashbook-calendar .fc .fc-daygrid-day-events {
+  margin: 2px 5px 5px !important;
+  min-height: 0 !important;
+}
+
+.cashbook-calendar .fc .fc-daygrid-event-harness {
+  margin: 0 !important;
+}
+
+.cashbook-calendar .fc .fc-daygrid-event {
+  margin: 2px 0 5px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  white-space: normal !important;
+  cursor: pointer;
+}
+
+.cashbook-calendar .fc .fc-event-main {
+  color: inherit !important;
+  white-space: normal !important;
+  overflow: visible !important;
+}
+
+.cashbook-event-content {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 7px;
+  border: 1px solid #edf0f5;
+  border-radius: 8px;
+  background: #ffffff;
+  white-space: normal;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.cashbook-event-content:hover {
+  border-color: #c7d2fe;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+}
+
+.cashbook-event-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.cashbook-event-line span {
+  color: #64748b;
+  font-weight: 500;
+}
+
+.cashbook-event-line strong {
+  font-size: 10px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.cashbook-received strong {
+  color: #059669;
+}
+
+.cashbook-payment strong {
+  color: #e11d48;
+}
+
+.cashbook-transfer-in strong {
+  color: #2563eb;
+}
+
+.cashbook-transfer-out strong {
+  color: #ea580c;
+}
+
+.cashbook-no-activity {
+  color: #a0aaba;
+  font-size: 10px;
+  padding: 2px 0;
+}
+
+.cashbook-event-closing {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  margin-top: 3px;
+  padding-top: 6px;
+  border-top: 1px solid #edf0f5;
+}
+
+.cashbook-event-closing span {
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.cashbook-event-closing strong {
+  color: #1e293b;
+  font-size: 10px;
+  font-weight: 850;
+  white-space: nowrap;
+}
+
+/* Responsive Calendar */
+
+@media (max-width: 768px) {
+  .cashbook-calendar .fc .fc-daygrid-day-frame {
+    min-height: 112px;
+  }
+
+  .cashbook-calendar .fc .fc-col-header-cell-cushion {
+    padding: 9px 2px;
+    font-size: 9px;
+    letter-spacing: 0;
+  }
+
+  .cashbook-calendar .fc .fc-daygrid-day-number {
+    padding: 6px;
+    font-size: 11px;
+  }
+
+  .cashbook-calendar .fc .fc-daygrid-day-events {
+    margin: 1px 2px 3px !important;
+  }
+
+  .cashbook-event-content {
+    padding: 4px;
+    gap: 4px;
+    border-radius: 6px;
+  }
+
+  .cashbook-event-line {
+    font-size: 9px;
+  }
+
+  .cashbook-event-line span,
+  .cashbook-event-closing span {
+    display: none;
+  }
+
+  .cashbook-event-line strong,
+  .cashbook-event-closing strong {
+    font-size: 9px;
+  }
+
+  .cashbook-event-closing {
+    padding-top: 4px;
+  }
+}

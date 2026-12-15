@@ -250,3 +250,38 @@ body {
     padding-top: 4px;
   }
 }
+
+
+
+/* Selected Calendar Date */
+
+.cashbook-calendar .fc .fc-daygrid-day.cashbook-selected-day {
+  background: #eef2ff !important;
+}
+
+.cashbook-calendar .fc .fc-daygrid-day.cashbook-selected-day
+.fc-daygrid-day-frame {
+  box-shadow: inset 0 0 0 2px #6366f1;
+  border-radius: 8px;
+}
+
+.cashbook-calendar .fc .fc-daygrid-day.cashbook-selected-day
+.fc-daygrid-day-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  margin: 4px;
+  padding: 0 7px;
+  border-radius: 50%;
+  background: #4f46e5;
+  color: #ffffff;
+}
+
+.cashbook-opening strong {
+  color: #4f46e5;
+}
+.cashbook-selected-day {
+  background-color: #eef2ff !important;
+}

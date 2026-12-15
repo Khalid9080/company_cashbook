@@ -2,14 +2,20 @@
 import { NextResponse } from "next/server";
 import prisma from "../../../../lib/prisma";
 
-// ============================================
-// 1. HELPER FUNCTIONS
-// ============================================
+// export const dynamic = "force-dynamic";
+// export const revalidate = 0;
+
+// ==================================================
+// HELPERS
+// ==================================================
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function isValidMonth(value) {
   return (
     typeof value === "string" &&
-    /^\d{4}-(0[1-9]|1[0-2])$/.test(value)
+    /^\d{4}-(0[1-9]|1[0-2])$/.test(value) &&
+    Number(value.slice(0, 4)) >= 1000
   );
 }
 
@@ -19,16 +25,14 @@ function toPaisa(value) {
       ? value.toFixed(2)
       : String(value ?? "0");
 
-  const match = raw.match(/^(-?)(\d+)(?:\.(\d{1,2}))?$/);
+  const match = raw.trim().match(/^(-?)(\d+)(?:\.(\d{1,2}))?$/);
 
   if (!match) {
     throw new Error(`Invalid monetary value: ${raw}`);
   }
 
   const whole = BigInt(match[2]);
-  const fraction = BigInt(
-    (match[3] || "").padEnd(2, "0")
-  );
+  const fraction = BigInt((match[3] || "").padEnd(2, "0"));
 
   const result = whole * 100n + fraction;
 
@@ -40,18 +44,23 @@ function formatMoney(paisa) {
   const absolute = negative ? -paisa : paisa;
 
   const whole = absolute / 100n;
-  const fraction = (absolute % 100n)
-    .toString()
-    .padStart(2, "0");
+  const fraction = (absolute % 100n).toString().padStart(2, "0");
 
   return `${negative ? "-" : ""}${whole}.${fraction}`;
 }
 
 function formatDate(date) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+    throw new Error("Invalid database date.");
+  }
+
   return date.toISOString().slice(0, 10);
 }
 
-// Generate every calendar date in the selected month.
+function getDayOfWeek(date) {
+  return new Date(`${date}T00:00:00.000Z`).getUTCDay();
+}
+
 function generateCalendarDates(startDate, nextMonthDate) {
   const dates = [];
   const current = new Date(startDate);
@@ -64,22 +73,58 @@ function generateCalendarDates(startDate, nextMonthDate) {
   return dates;
 }
 
-// ============================================
-// 2. GET MONTHLY CASHBOOK
-// ============================================
+function emptyDailySummary(date) {
+  return {
+    date,
+    dayOfWeek: getDayOfWeek(date),
+    status: "NOT_OPENED",
+    isAccountOpen: false,
+    openingBalance: null,
+    accountOpeningBalance: null,
+    totalReceived: "0.00",
+    totalPayment: "0.00",
+    transferIn: "0.00",
+    transferOut: "0.00",
+    netMovement: null,
+    closingBalance: null,
+    entryCount: 0,
+    transactionCount: 0,
+    hasTransactions: false,
+    hasEntries: false,
+  };
+}
+
+function accountResponse(account) {
+  return {
+    id: account.id,
+    name: account.name,
+    accountType: account.accountType,
+    isActive: account.isActive,
+    openingDate: formatDate(account.openingDate),
+    openingBalance: formatMoney(toPaisa(account.openingBalance)),
+    openingBalanceVerified: account.openingBalanceVerified,
+    verificationStatus: account.openingBalanceVerified
+      ? "VERIFIED"
+      : "UNVERIFIED",
+  };
+}
+
+// ==================================================
+// GET MONTHLY CASHBOOK
+// ==================================================
 
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
 
-    const accountId = searchParams.get("accountId");
+    const accountId = searchParams.get("accountId")?.trim();
     const month = searchParams.get("month");
 
-    // ----------------------------------------
-    // VALIDATION
-    // ----------------------------------------
+    // ==================================================
+    // 1. VALIDATION
+    // ==================================================
 
-    if (!accountId || !accountId.trim()) {
+    if (!accountId) {
       return NextResponse.json(
         {
           success: false,
@@ -99,23 +144,11 @@ export async function GET(request) {
       );
     }
 
-    const [year, monthNumber] = month
-      .split("-")
-      .map(Number);
+    const [year, monthNumber] = month.split("-").map(Number);
 
-    if (year < 1000) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Invalid year.",
-        },
-        { status: 400 }
-      );
-    }
-
-    // ----------------------------------------
-    // MONTH DATE RANGE
-    // ----------------------------------------
+    // ==================================================
+    // 2. MONTH DATE RANGE
+    // ==================================================
 
     const monthStart = new Date(
       Date.UTC(year, monthNumber - 1, 1)
@@ -126,18 +159,17 @@ export async function GET(request) {
     );
 
     const monthEnd = new Date(
-      nextMonthStart.getTime() - 86400000
+      nextMonthStart.getTime() - DAY_MS
     );
 
-    // Generate all dates for calendar.
     const calendarDates = generateCalendarDates(
       monthStart,
       nextMonthStart
     );
 
-    // ----------------------------------------
-    // FETCH ACCOUNT
-    // ----------------------------------------
+    // ==================================================
+    // 3. FETCH ACCOUNT
+    // ==================================================
 
     const account = await prisma.account.findUnique({
       where: { id: accountId },
@@ -153,20 +185,44 @@ export async function GET(request) {
       );
     }
 
+    const accountOpeningDate = formatDate(account.openingDate);
+    const accountData = accountResponse(account);
+
+    // ==================================================
+    // 4. MONTH BEFORE ACCOUNT OPENING
+    // ==================================================
+
     if (account.openingDate >= nextMonthStart) {
-      return NextResponse.json(
-        {
-          success: false,
-          message:
-            "Account was not opened during the selected month.",
-        },
-        { status: 400 }
+      const dailySummary = calendarDates.map((date) =>
+        emptyDailySummary(date)
       );
+
+      return NextResponse.json({
+        success: true,
+        message: "Account was not opened during this month.",
+        month,
+
+        period: {
+          startDate: formatDate(monthStart),
+          endDate: formatDate(monthEnd),
+          accountOpeningDate,
+          accountOperationalStartDate: null,
+          totalCalendarDays: calendarDates.length,
+          accountOpenDays: 0,
+          daysWithTransactions: 0,
+          noTransactionDays: 0,
+        },
+
+        account: accountData,
+        summary: null,
+        dailySummary,
+        entries: [],
+      });
     }
 
-    const accountOpeningDate = formatDate(
-      account.openingDate
-    );
+    // ==================================================
+    // 5. ACCOUNT OPENING INFORMATION
+    // ==================================================
 
     const accountOpenedDuringMonth =
       account.openingDate > monthStart;
@@ -175,9 +231,9 @@ export async function GET(request) {
       ? account.openingDate
       : monthStart;
 
-    // ----------------------------------------
-    // FETCH PREVIOUS AND MONTHLY RECORDS
-    // ----------------------------------------
+    // ==================================================
+    // 6. FETCH ALL REQUIRED RECORDS
+    // ==================================================
 
     const [
       previousTransactions,
@@ -185,7 +241,7 @@ export async function GET(request) {
       monthlyTransactions,
       monthlyTransfers,
     ] = await Promise.all([
-      // Previous transactions.
+      // Previous transactions
       account.openingDate < monthStart
         ? prisma.transaction.findMany({
             where: {
@@ -202,7 +258,7 @@ export async function GET(request) {
           })
         : Promise.resolve([]),
 
-      // Previous transfers.
+      // Previous transfers
       account.openingDate < monthStart
         ? prisma.transfer.findMany({
             where: {
@@ -223,7 +279,7 @@ export async function GET(request) {
           })
         : Promise.resolve([]),
 
-      // Current month's received and payment entries.
+      // Current month transactions
       prisma.transaction.findMany({
         where: {
           accountId,
@@ -245,7 +301,7 @@ export async function GET(request) {
         ],
       }),
 
-      // Current month's transfers.
+      // Current month transfers
       prisma.transfer.findMany({
         where: {
           transferDate: {
@@ -278,15 +334,15 @@ export async function GET(request) {
       }),
     ]);
 
-    // ----------------------------------------
-    // CALCULATE MONTH OPENING BALANCE
-    // ----------------------------------------
+    // ==================================================
+    // 7. CALCULATE MONTH OPENING BALANCE
+    // ==================================================
 
     let openingBalancePaisa = accountOpenedDuringMonth
       ? 0n
       : toPaisa(account.openingBalance);
 
-    // Previous received and payments.
+    // Previous received and payments
     for (const transaction of previousTransactions) {
       const amount = toPaisa(transaction.amount);
 
@@ -294,10 +350,14 @@ export async function GET(request) {
         openingBalancePaisa += amount;
       } else if (transaction.type === "PAYMENT") {
         openingBalancePaisa -= amount;
+      } else {
+        throw new Error(
+          `Invalid transaction type: ${transaction.type}`
+        );
       }
     }
 
-    // Previous transfers.
+    // Previous transfers
     for (const transfer of previousTransfers) {
       const amount = toPaisa(transfer.amount);
 
@@ -310,28 +370,23 @@ export async function GET(request) {
       }
     }
 
-    // ----------------------------------------
-    // PREPARE LEDGER ENTRIES
-    // ----------------------------------------
+    // ==================================================
+    // 8. PREPARE LEDGER ENTRIES
+    // ==================================================
 
     const rows = [];
 
-    // Account opening balance during the month.
+    // Account opening balance
     if (accountOpenedDuringMonth) {
-      const initialBalance = toPaisa(
-        account.openingBalance
-      );
+      const initialBalance = toPaisa(account.openingBalance);
 
       rows.push({
         id: `opening-${account.id}`,
         date: accountOpeningDate,
-
         type: "OPENING_BALANCE",
         description: "Account opening balance",
-
         narration: null,
         reference: null,
-
         amount: formatMoney(initialBalance),
 
         accountOpeningPaisa: initialBalance,
@@ -348,23 +403,25 @@ export async function GET(request) {
       });
     }
 
-    // Received and payment entries.
+    // Received and payment
     for (const transaction of monthlyTransactions) {
       const amount = toPaisa(transaction.amount);
 
-      const isReceived =
-        transaction.type === "RECEIVED";
+      if (!["RECEIVED", "PAYMENT"].includes(transaction.type)) {
+        throw new Error(
+          `Invalid transaction type: ${transaction.type}`
+        );
+      }
+
+      const isReceived = transaction.type === "RECEIVED";
 
       rows.push({
         id: transaction.id,
         date: formatDate(transaction.transactionDate),
-
         type: transaction.type,
         description: transaction.particular.name,
-
         narration: transaction.narration,
         reference: transaction.reference,
-
         amount: formatMoney(amount),
 
         accountOpeningPaisa: 0n,
@@ -375,25 +432,31 @@ export async function GET(request) {
         transferInPaisa: 0n,
         transferOutPaisa: 0n,
 
-        movementPaisa: isReceived
-          ? amount
-          : -amount,
+        movementPaisa: isReceived ? amount : -amount,
 
         createdAt: transaction.createdAt,
         sortOrder: 1,
       });
     }
 
-    // Transfer entries.
+    // Transfers
     for (const transfer of monthlyTransfers) {
       const amount = toPaisa(transfer.amount);
 
       const isTransferOut =
         transfer.fromAccountId === accountId;
 
+      if (
+        isTransferOut ===
+        (transfer.toAccountId === accountId)
+      ) {
+        throw new Error(
+          `Invalid transfer account relationship: ${transfer.id}`
+        );
+      }
+
       rows.push({
         id: `${transfer.id}-${isTransferOut ? "OUT" : "IN"}`,
-
         date: formatDate(transfer.transferDate),
 
         type: isTransferOut
@@ -406,7 +469,6 @@ export async function GET(request) {
 
         narration: transfer.narration,
         reference: transfer.reference,
-
         amount: formatMoney(amount),
 
         accountOpeningPaisa: 0n,
@@ -417,18 +479,16 @@ export async function GET(request) {
         transferInPaisa: isTransferOut ? 0n : amount,
         transferOutPaisa: isTransferOut ? amount : 0n,
 
-        movementPaisa: isTransferOut
-          ? -amount
-          : amount,
+        movementPaisa: isTransferOut ? -amount : amount,
 
         createdAt: transfer.createdAt,
         sortOrder: 1,
       });
     }
 
-    // ----------------------------------------
-    // SORT ENTRIES CHRONOLOGICALLY
-    // ----------------------------------------
+    // ==================================================
+    // 9. SORT LEDGER ENTRIES
+    // ==================================================
 
     rows.sort((a, b) => {
       if (a.date !== b.date) {
@@ -449,35 +509,27 @@ export async function GET(request) {
       return a.id.localeCompare(b.id);
     });
 
-    // ----------------------------------------
-    // INITIALIZE ALL CALENDAR DAYS
-    // ----------------------------------------
+    // ==================================================
+    // 10. INITIALIZE EVERY CALENDAR DAY
+    // ==================================================
 
     const dailyMap = new Map();
 
     for (const date of calendarDates) {
-      const isAccountOpen =
-        date >= accountOpeningDate;
+      const isAccountOpen = date >= accountOpeningDate;
 
       dailyMap.set(date, {
         date,
+        dayOfWeek: getDayOfWeek(date),
 
-        dayOfWeek: new Date(
-          `${date}T00:00:00.000Z`
-        ).getUTCDay(),
-
-        status: isAccountOpen
-          ? "OPEN"
-          : "NOT_OPENED",
-
+        status: isAccountOpen ? "OPEN" : "NOT_OPENED",
         isAccountOpen,
 
         openingBalance: null,
-        accountOpeningBalance: null,
+        accountOpeningBalance: 0n,
 
         received: 0n,
         payment: 0n,
-
         transferIn: 0n,
         transferOut: 0n,
 
@@ -492,9 +544,9 @@ export async function GET(request) {
       });
     }
 
-    // ----------------------------------------
-    // GROUP ENTRIES BY DATE
-    // ----------------------------------------
+    // ==================================================
+    // 11. GROUP ENTRIES BY DATE
+    // ==================================================
 
     const rowsByDate = new Map();
 
@@ -506,54 +558,60 @@ export async function GET(request) {
       rowsByDate.get(row.date).push(row);
     }
 
-    // ----------------------------------------
-    // DAILY RUNNING BALANCE ENGINE
-    // ----------------------------------------
+    // ==================================================
+    // 12. DAILY RUNNING BALANCE ENGINE
+    // ==================================================
 
     let runningBalance = openingBalancePaisa;
 
     let totalReceived = 0n;
     let totalPayment = 0n;
-
     let transferIn = 0n;
     let transferOut = 0n;
 
+    let previousDayClosingBalance = null;
+
     const entries = [];
 
-    // Process every calendar date in order.
     for (const date of calendarDates) {
       const daily = dailyMap.get(date);
 
-      // Account was not open yet.
-      // Do not show a misleading zero balance.
+      // Account not opened yet
       if (!daily.isAccountOpen) {
         continue;
       }
 
-      // Start-of-day balance.
+      // Start-of-day balance
       daily.openingBalance = runningBalance;
+
+      // Check previous day carry-forward
+      if (
+        previousDayClosingBalance !== null &&
+        daily.openingBalance !== previousDayClosingBalance
+      ) {
+        throw new Error(
+          `Opening balance carry-forward failed on ${date}.`
+        );
+      }
 
       const dayRows = rowsByDate.get(date) || [];
 
-      // Process all transactions of this day.
+      // Process all entries of this date
       for (const row of dayRows) {
         runningBalance += row.movementPaisa;
 
-        // Monthly totals.
+        // Monthly totals
         totalReceived += row.receivedPaisa;
         totalPayment += row.paymentPaisa;
-
         transferIn += row.transferInPaisa;
         transferOut += row.transferOutPaisa;
 
-        // Daily totals.
-        daily.accountOpeningBalance =
-          (daily.accountOpeningBalance ?? 0n) +
+        // Daily totals
+        daily.accountOpeningBalance +=
           row.accountOpeningPaisa;
 
         daily.received += row.receivedPaisa;
         daily.payment += row.paymentPaisa;
-
         daily.transferIn += row.transferInPaisa;
         daily.transferOut += row.transferOutPaisa;
 
@@ -564,17 +622,14 @@ export async function GET(request) {
           daily.transactionCount += 1;
         }
 
-        // Store detailed ledger entry.
+        // Individual ledger entry
         entries.push({
           id: row.id,
           date: row.date,
-
           type: row.type,
           description: row.description,
-
           narration: row.narration,
           reference: row.reference,
-
           amount: row.amount,
 
           accountOpeningBalance: formatMoney(
@@ -583,38 +638,39 @@ export async function GET(request) {
 
           received: formatMoney(row.receivedPaisa),
           payment: formatMoney(row.paymentPaisa),
-
-          transferIn: formatMoney(
-            row.transferInPaisa
-          ),
-
-          transferOut: formatMoney(
-            row.transferOutPaisa
-          ),
+          transferIn: formatMoney(row.transferInPaisa),
+          transferOut: formatMoney(row.transferOutPaisa),
 
           balance: formatMoney(runningBalance),
         });
       }
 
-      // No opening entry for a normal day.
-      if (daily.accountOpeningBalance === null) {
-        daily.accountOpeningBalance = 0n;
-      }
-
-      // End-of-day balance.
+      // End-of-day balance
       daily.closingBalance = runningBalance;
 
-      // Net daily movement.
       daily.netMovement =
-        runningBalance - daily.openingBalance;
+        daily.closingBalance - daily.openingBalance;
+
+      // Daily accounting validation
+      if (
+        daily.openingBalance + daily.netMovement !==
+        daily.closingBalance
+      ) {
+        throw new Error(
+          `Daily balance calculation failed on ${date}.`
+        );
+      }
 
       daily.hasTransactions =
         daily.transactionCount > 0;
+
+      // Save today's closing for tomorrow's opening
+      previousDayClosingBalance = daily.closingBalance;
     }
 
-    // ----------------------------------------
-    // MONTHLY SUMMARY
-    // ----------------------------------------
+    // ==================================================
+    // 13. MONTHLY SUMMARY
+    // ==================================================
 
     const accountOpeningBalanceDuringMonth =
       accountOpenedDuringMonth
@@ -634,20 +690,19 @@ export async function GET(request) {
 
     const closingBalance = runningBalance;
 
-    // Accounting consistency check.
+    // Monthly accounting validation
     if (closingBalance !== expectedClosingBalance) {
       throw new Error(
         "Monthly closing balance does not match daily running balance."
       );
     }
 
-    // ----------------------------------------
-    // FINAL DAILY CALENDAR SUMMARY
-    // ----------------------------------------
+    // ==================================================
+    // 14. FINAL DAILY CALENDAR SUMMARY
+    // ==================================================
 
     const dailySummary = calendarDates.map((date) => {
       const day = dailyMap.get(date);
-
       const isOpen = day.isAccountOpen;
 
       return {
@@ -657,7 +712,6 @@ export async function GET(request) {
         status: day.status,
         isAccountOpen: day.isAccountOpen,
 
-        // null when account was not opened yet.
         openingBalance: isOpen
           ? formatMoney(day.openingBalance)
           : null,
@@ -688,9 +742,9 @@ export async function GET(request) {
       };
     });
 
-    // ----------------------------------------
-    // CALENDAR STATISTICS
-    // ----------------------------------------
+    // ==================================================
+    // 15. CALENDAR STATISTICS
+    // ==================================================
 
     const openDays = dailySummary.filter(
       (day) => day.isAccountOpen
@@ -704,89 +758,67 @@ export async function GET(request) {
       (day) => !day.hasTransactions
     ).length;
 
-    // ----------------------------------------
-    // FINAL RESPONSE
-    // ----------------------------------------
+    // ==================================================
+    // 16. FINAL RESPONSE
+    // ==================================================
 
-    return NextResponse.json({
-      success: true,
+    return NextResponse.json(
+      {
+        success: true,
 
-      message:
-        "Calendar-based monthly cashbook generated successfully.",
+        message:
+          "Calendar-based monthly cashbook generated successfully.",
 
-      month,
+        month,
 
-      period: {
-        startDate: formatDate(monthStart),
-        endDate: formatDate(monthEnd),
+        period: {
+          startDate: formatDate(monthStart),
+          endDate: formatDate(monthEnd),
 
-        accountOpeningDate: accountOpeningDate,
+          accountOpeningDate,
+          accountOperationalStartDate: formatDate(effectiveStart),
 
-        accountOperationalStartDate:
-          formatDate(effectiveStart),
+          totalCalendarDays: calendarDates.length,
+          accountOpenDays: openDays.length,
+          daysWithTransactions,
+          noTransactionDays,
+        },
 
-        totalCalendarDays: calendarDates.length,
+        account: accountData,
 
-        accountOpenDays: openDays.length,
+        summary: {
+          openingBalance: formatMoney(openingBalancePaisa),
 
-        daysWithTransactions,
-
-        noTransactionDays,
-      },
-
-      account: {
-        id: account.id,
-        name: account.name,
-
-        accountType: account.accountType,
-        isActive: account.isActive,
-
-        openingDate: accountOpeningDate,
-
-        openingBalance: formatMoney(
-          toPaisa(account.openingBalance)
-        ),
-
-        openingBalanceVerified:
-          account.openingBalanceVerified,
-
-        verificationStatus:
-          account.openingBalanceVerified
-            ? "VERIFIED"
-            : "UNVERIFIED",
-      },
-
-      summary: {
-        openingBalance: formatMoney(
-          openingBalancePaisa
-        ),
-
-        accountOpeningBalanceDuringMonth:
-          formatMoney(
+          accountOpeningBalanceDuringMonth: formatMoney(
             accountOpeningBalanceDuringMonth
           ),
 
-        totalReceived: formatMoney(totalReceived),
-        totalPayment: formatMoney(totalPayment),
+          totalReceived: formatMoney(totalReceived),
+          totalPayment: formatMoney(totalPayment),
 
-        transferIn: formatMoney(transferIn),
-        transferOut: formatMoney(transferOut),
+          transferIn: formatMoney(transferIn),
+          transferOut: formatMoney(transferOut),
 
-        netCashFlow: formatMoney(netCashFlow),
+          netCashFlow: formatMoney(netCashFlow),
 
-        closingBalance: formatMoney(closingBalance),
+          closingBalance: formatMoney(closingBalance),
 
-        entryCount: entries.length,
+          entryCount: entries.length,
 
-        transactionCount:
-          monthlyTransactions.length +
-          monthlyTransfers.length,
+          transactionCount:
+            monthlyTransactions.length +
+            monthlyTransfers.length,
+        },
+
+        dailySummary,
+        entries,
       },
-
-      dailySummary,
-
-      entries,
-    });
+      {
+        headers: {
+          "Cache-Control": "no-store, max-age=0",
+        },
+      }
+    );
 
   } catch (error) {
     console.error(

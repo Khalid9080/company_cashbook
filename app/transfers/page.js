@@ -1,8 +1,7 @@
-
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-
+import DatePicker from "@/components/ui/DatePicker";
 import {
   ArrowDown,
   ArrowDownLeft,
@@ -25,18 +24,11 @@ import {
   X,
 } from "lucide-react";
 
-// ======================================================
-// XO CASHBOOK - TRANSFER MANAGEMENT
-// Premium Responsive UI
-// Existing API and accounting logic preserved
-// ======================================================
-
 const today = () => {
   const d = new Date();
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, "0");
   const day = String(d.getDate()).padStart(2, "0");
-
   return `${y}-${m}-${day}`;
 };
 
@@ -103,6 +95,42 @@ function pickAccounts(accounts, currentFrom = "", currentTo = "") {
   };
 }
 
+// Notify calendar and other cashbook views after transfer changes.
+function notifyCashbookDataChanged(action, accountIds = []) {
+  if (typeof window === "undefined") return;
+
+  const uniqueAccountIds = [
+    ...new Set(
+      accountIds
+        .filter((id) => id !== null && id !== undefined && id !== "")
+        .map((id) => String(id))
+    ),
+  ];
+
+  const timestamp = Date.now();
+
+  const detail = {
+    entity: "transfer",
+    action,
+    accountIds: uniqueAccountIds,
+    timestamp,
+    eventId: `${timestamp}-${Math.random().toString(36).slice(2)}`,
+  };
+
+  window.dispatchEvent(
+    new CustomEvent("xo-cashbook-data-changed", { detail })
+  );
+
+  try {
+    window.localStorage.setItem(
+      "xo-cashbook-data-changed",
+      JSON.stringify(detail)
+    );
+  } catch (error) {
+    console.warn("Cross-tab cashbook notification unavailable:", error);
+  }
+}
+
 export default function TransfersPage() {
   const [accounts, setAccounts] = useState([]);
   const [transfers, setTransfers] = useState([]);
@@ -116,23 +144,18 @@ export default function TransfersPage() {
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-
   const [search, setSearch] = useState("");
 
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
-
   const [appliedFrom, setAppliedFrom] = useState("");
   const [appliedTo, setAppliedTo] = useState("");
 
   const [editingTransfer, setEditingTransfer] = useState(null);
   const [deletingTransfer, setDeletingTransfer] = useState(null);
-
   const [editForm, setEditForm] = useState(initialForm);
 
-  // ======================================================
-  // DATA FETCHING
-  // ======================================================
+  // FETCH DATA
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -145,10 +168,7 @@ export default function TransfersPage() {
       if (appliedTo) params.set("to", appliedTo);
 
       const [accountRes, transferRes] = await Promise.all([
-        fetch("/api/accounts", {
-          cache: "no-store",
-        }),
-
+        fetch("/api/accounts", { cache: "no-store" }),
         fetch(`/api/transfers?${params.toString()}`, {
           cache: "no-store",
         }),
@@ -167,9 +187,7 @@ export default function TransfersPage() {
         throw new Error("Unable to load transfers");
       }
 
-      const activeAccounts = accountData.data.filter(
-        (a) => a.isActive
-      );
+      const activeAccounts = accountData.data.filter((a) => a.isActive);
 
       setAccounts(activeAccounts);
       setTransfers(transferData.data);
@@ -199,17 +217,10 @@ export default function TransfersPage() {
     loadData();
   }, [loadData]);
 
-  // ======================================================
   // DERIVED DATA
-  // ======================================================
 
-  const fromAccount = accounts.find(
-    (a) => a.id === form.fromAccountId
-  );
-
-  const toAccount = accounts.find(
-    (a) => a.id === form.toAccountId
-  );
+  const fromAccount = accounts.find((a) => a.id === form.fromAccountId);
+  const toAccount = accounts.find((a) => a.id === form.toAccountId);
 
   const totalLoadedAmount = useMemo(() => {
     return transfers.reduce(
@@ -234,16 +245,9 @@ export default function TransfersPage() {
   }, [transfers, search]);
 
   const previewRoute = useMemo(() => {
-    if (!fromAccount || !toAccount) {
-      return "Select both accounts";
-    }
-
+    if (!fromAccount || !toAccount) return "Select both accounts";
     return `${fromAccount.name} → ${toAccount.name}`;
   }, [fromAccount, toAccount]);
-
-  // ======================================================
-  // FORM HANDLERS
-  // ======================================================
 
   function resetMessages() {
     setError("");
@@ -252,23 +256,14 @@ export default function TransfersPage() {
 
   function handleFormChange(field, value) {
     setForm((prev) => {
-      const next = {
-        ...prev,
-        [field]: value,
-      };
+      const next = { ...prev, [field]: value };
 
-      if (
-        field === "fromAccountId" &&
-        value === prev.toAccountId
-      ) {
+      if (field === "fromAccountId" && value === prev.toAccountId) {
         next.toAccountId =
           accounts.find((a) => a.id !== value)?.id || "";
       }
 
-      if (
-        field === "toAccountId" &&
-        value === prev.fromAccountId
-      ) {
+      if (field === "toAccountId" && value === prev.fromAccountId) {
         next.fromAccountId =
           accounts.find((a) => a.id !== value)?.id || "";
       }
@@ -277,32 +272,24 @@ export default function TransfersPage() {
     });
   }
 
-  // ======================================================
   // CREATE TRANSFER
-  // ======================================================
 
   async function handleSubmit(e) {
     e.preventDefault();
     resetMessages();
 
     if (accounts.length < 2) {
-      setError(
-        "At least two active accounts are required for transfer."
-      );
+      setError("At least two active accounts are required for transfer.");
       return;
     }
 
     if (!form.fromAccountId || !form.toAccountId) {
-      setError(
-        "Please select both source and destination accounts."
-      );
+      setError("Please select both source and destination accounts.");
       return;
     }
 
     if (form.fromAccountId === form.toAccountId) {
-      setError(
-        "Source and destination accounts cannot be the same."
-      );
+      setError("Source and destination accounts cannot be the same.");
       return;
     }
 
@@ -336,6 +323,11 @@ export default function TransfersPage() {
         throw new Error(result.message || "Transfer failed");
       }
 
+      notifyCashbookDataChanged("created", [
+        form.fromAccountId,
+        form.toAccountId,
+      ]);
+
       setSuccess("Transfer recorded successfully.");
 
       setForm((prev) => ({
@@ -353,9 +345,7 @@ export default function TransfersPage() {
     }
   }
 
-  // ======================================================
   // EDIT TRANSFER
-  // ======================================================
 
   function openEdit(item) {
     resetMessages();
@@ -379,9 +369,7 @@ export default function TransfersPage() {
 
     if (
       editingTransfer.fromAccount &&
-      !accounts.some(
-        (a) => a.id === editingTransfer.fromAccountId
-      )
+      !accounts.some((a) => a.id === editingTransfer.fromAccountId)
     ) {
       extra.push({
         ...editingTransfer.fromAccount,
@@ -391,11 +379,8 @@ export default function TransfersPage() {
 
     if (
       editingTransfer.toAccount &&
-      !accounts.some(
-        (a) => a.id === editingTransfer.toAccountId
-      ) &&
-      editingTransfer.toAccountId !==
-        editingTransfer.fromAccountId
+      !accounts.some((a) => a.id === editingTransfer.toAccountId) &&
+      editingTransfer.toAccountId !== editingTransfer.fromAccountId
     ) {
       extra.push({
         ...editingTransfer.toAccount,
@@ -408,23 +393,14 @@ export default function TransfersPage() {
 
   function handleEditChange(field, value) {
     setEditForm((prev) => {
-      const next = {
-        ...prev,
-        [field]: value,
-      };
+      const next = { ...prev, [field]: value };
 
-      if (
-        field === "fromAccountId" &&
-        value === prev.toAccountId
-      ) {
+      if (field === "fromAccountId" && value === prev.toAccountId) {
         next.toAccountId =
           editAccountOptions.find((a) => a.id !== value)?.id || "";
       }
 
-      if (
-        field === "toAccountId" &&
-        value === prev.fromAccountId
-      ) {
+      if (field === "toAccountId" && value === prev.fromAccountId) {
         next.fromAccountId =
           editAccountOptions.find((a) => a.id !== value)?.id || "";
       }
@@ -443,16 +419,12 @@ export default function TransfersPage() {
     }
 
     if (editForm.fromAccountId === editForm.toAccountId) {
-      setError(
-        "Source and destination accounts cannot be the same."
-      );
+      setError("Source and destination accounts cannot be the same.");
       return;
     }
 
     if (
-      !/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(
-        editForm.amount
-      ) ||
+      !/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(editForm.amount) ||
       Number(editForm.amount) <= 0
     ) {
       setError("Please enter a valid amount.");
@@ -488,6 +460,13 @@ export default function TransfersPage() {
         throw new Error(result.message || "Update failed");
       }
 
+      notifyCashbookDataChanged("updated", [
+        editingTransfer?.fromAccountId,
+        editingTransfer?.toAccountId,
+        editForm.fromAccountId,
+        editForm.toAccountId,
+      ]);
+
       setEditingTransfer(null);
       setSuccess("Transfer updated successfully.");
 
@@ -499,9 +478,7 @@ export default function TransfersPage() {
     }
   }
 
-  // ======================================================
   // DELETE TRANSFER
-  // ======================================================
 
   async function handleDelete() {
     if (!deletingTransfer) return;
@@ -523,6 +500,11 @@ export default function TransfersPage() {
         throw new Error(result.message || "Delete failed");
       }
 
+      notifyCashbookDataChanged("deleted", [
+        deletingTransfer.fromAccountId,
+        deletingTransfer.toAccountId,
+      ]);
+
       setDeletingTransfer(null);
       setSuccess("Transfer deleted successfully.");
 
@@ -534,9 +516,7 @@ export default function TransfersPage() {
     }
   }
 
-  // ======================================================
   // DATE FILTER
-  // ======================================================
 
   function applyDateFilter() {
     resetMessages();
@@ -558,16 +538,12 @@ export default function TransfersPage() {
     setError("");
   }
 
-  // ======================================================
   // UI
-  // ======================================================
 
   return (
     <div className="space-y-6">
-
       {/* PAGE HEADER */}
       <section className="flex flex-col justify-between gap-5 xl:flex-row xl:items-center">
-
         <div>
           <div className="mb-2 flex items-center gap-2">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
@@ -589,7 +565,6 @@ export default function TransfersPage() {
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:min-w-[420px]">
-
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
               <Wallet size={15} />
@@ -611,7 +586,6 @@ export default function TransfersPage() {
               {previewRoute}
             </p>
           </div>
-
         </div>
       </section>
 
@@ -648,7 +622,6 @@ export default function TransfersPage() {
 
       {/* SUMMARY CARDS */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="flex items-center justify-between">
             <p className="text-xs font-semibold text-slate-500">
@@ -728,17 +701,13 @@ export default function TransfersPage() {
             Destination of transfer
           </p>
         </div>
-
       </section>
 
       {/* MAIN CONTENT */}
       <section className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
-
         {/* CREATE TRANSFER FORM */}
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm xl:col-span-4">
-
           <div className="border-b border-slate-100 bg-gradient-to-r from-blue-50 to-indigo-50 px-5 py-5 sm:px-6">
-
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-blue-700">
               <Banknote size={16} />
               New Transfer
@@ -751,16 +720,11 @@ export default function TransfersPage() {
             <p className="mt-1 text-xs leading-5 text-slate-500">
               Record cash-to-bank, bank-to-cash or bank-to-bank transfers.
             </p>
-
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5 p-5 sm:p-6">
-
-            {/* DATE */}
             <div>
-              <label className={labelClass}>
-                Transfer Date *
-              </label>
+              <label className={labelClass}>Transfer Date *</label>
 
               <div className="relative">
                 <CalendarDays
@@ -768,23 +732,19 @@ export default function TransfersPage() {
                   className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
                 />
 
-                <input
-                  type="date"
-                  required
-                  value={form.transferDate}
-                  onChange={(e) =>
-                    handleFormChange("transferDate", e.target.value)
-                  }
-                  className={`${inputClass} pl-10`}
-                />
+              <DatePicker
+  value={form.transferDate}
+  onChange={(date) =>
+    handleFormChange("transferDate", date)
+  }
+  required
+  className={`${inputClass} pl-3`}
+/>
               </div>
             </div>
 
-            {/* FROM ACCOUNT */}
             <div>
-              <label className={labelClass}>
-                From Account *
-              </label>
+              <label className={labelClass}>From Account *</label>
 
               <select
                 required
@@ -808,7 +768,6 @@ export default function TransfersPage() {
             {fromAccount && !fromAccount.openingBalanceVerified && (
               <div className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">
                 <ShieldAlert size={17} className="mt-0.5 shrink-0" />
-
                 <p>
                   <strong>Source opening balance unverified.</strong>{" "}
                   Verify this account before relying on final balance reports.
@@ -816,11 +775,8 @@ export default function TransfersPage() {
               </div>
             )}
 
-            {/* TO ACCOUNT */}
             <div>
-              <label className={labelClass}>
-                To Account *
-              </label>
+              <label className={labelClass}>To Account *</label>
 
               <select
                 required
@@ -848,7 +804,6 @@ export default function TransfersPage() {
             {toAccount && !toAccount.openingBalanceVerified && (
               <div className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">
                 <ShieldAlert size={17} className="mt-0.5 shrink-0" />
-
                 <p>
                   <strong>Destination opening balance unverified.</strong>{" "}
                   Verify this account before relying on final balance reports.
@@ -856,7 +811,6 @@ export default function TransfersPage() {
               </div>
             )}
 
-            {/* ROUTE PREVIEW */}
             <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4">
               <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-blue-600">
                 <ArrowLeftRight size={15} />
@@ -876,11 +830,8 @@ export default function TransfersPage() {
               </div>
             </div>
 
-            {/* AMOUNT */}
             <div>
-              <label className={labelClass}>
-                Transfer Amount (BDT) *
-              </label>
+              <label className={labelClass}>Transfer Amount (BDT) *</label>
 
               <div className="relative">
                 <span className="absolute left-4 top-1/2 -translate-y-1/2 text-lg font-bold text-slate-400">
@@ -903,11 +854,8 @@ export default function TransfersPage() {
               </div>
             </div>
 
-            {/* NARRATION */}
             <div>
-              <label className={labelClass}>
-                Narration
-              </label>
+              <label className={labelClass}>Narration</label>
 
               <textarea
                 rows={3}
@@ -921,11 +869,8 @@ export default function TransfersPage() {
               />
             </div>
 
-            {/* REFERENCE */}
             <div>
-              <label className={labelClass}>
-                Reference (Optional)
-              </label>
+              <label className={labelClass}>Reference (Optional)</label>
 
               <div className="relative">
                 <FileText
@@ -945,7 +890,6 @@ export default function TransfersPage() {
               </div>
             </div>
 
-            {/* SUBMIT */}
             <button
               type="submit"
               disabled={saving || loading || accounts.length < 2}
@@ -969,16 +913,12 @@ export default function TransfersPage() {
                 At least two active accounts are required to create a transfer.
               </p>
             )}
-
           </form>
         </div>
 
         {/* TRANSFER HISTORY */}
         <div className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm xl:col-span-8">
-
-          {/* HISTORY HEADER */}
           <div className="flex flex-col justify-between gap-4 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:p-6">
-
             <div>
               <h3 className="text-lg font-bold text-slate-900">
                 Transfer History
@@ -990,7 +930,6 @@ export default function TransfersPage() {
             </div>
 
             <div className="flex flex-col gap-2 sm:flex-row">
-
               <div className="relative min-w-0 sm:w-56">
                 <Search
                   size={16}
@@ -1018,37 +957,29 @@ export default function TransfersPage() {
                 />
                 Refresh
               </button>
-
             </div>
           </div>
 
           {/* DATE FILTER */}
           <div className="grid grid-cols-1 gap-3 border-b border-slate-100 bg-slate-50/60 p-5 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto_auto] lg:items-end">
-
             <div>
-              <label className={labelClass}>
-                From Date
-              </label>
+              <label className={labelClass}>From Date</label>
 
-              <input
-                type="date"
-                value={dateFrom}
-                onChange={(e) => setDateFrom(e.target.value)}
-                className={inputClass}
-              />
+              <DatePicker
+  value={dateFrom}
+  onChange={setDateFrom}
+  className={`${inputClass} pl-3`}
+/>
             </div>
 
             <div>
-              <label className={labelClass}>
-                To Date
-              </label>
+              <label className={labelClass}>To Date</label>
 
-              <input
-                type="date"
-                value={dateTo}
-                onChange={(e) => setDateTo(e.target.value)}
-                className={inputClass}
-              />
+      <DatePicker
+  value={dateTo}
+  onChange={setDateTo}
+  className={`${inputClass} pl-3`}
+/>
             </div>
 
             <button
@@ -1067,7 +998,6 @@ export default function TransfersPage() {
             >
               Clear
             </button>
-
           </div>
 
           {/* TABLE */}
@@ -1081,7 +1011,6 @@ export default function TransfersPage() {
             </div>
           ) : filteredTransfers.length === 0 ? (
             <div className="flex min-h-72 flex-col items-center justify-center px-5 text-center">
-
               <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
                 <ArrowLeftRight size={26} />
               </div>
@@ -1095,13 +1024,10 @@ export default function TransfersPage() {
                   ? "Your transfer history will appear here after your first internal transfer."
                   : "Try another search or date range."}
               </p>
-
             </div>
           ) : (
             <div className="overflow-x-auto">
-
               <table className="w-full min-w-[900px] text-left">
-
                 <thead>
                   <tr className="border-b border-slate-100 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-500">
                     <th className="px-5 py-4">Date</th>
@@ -1114,20 +1040,17 @@ export default function TransfersPage() {
                 </thead>
 
                 <tbody className="divide-y divide-slate-100">
-
                   {filteredTransfers.map((item) => (
                     <tr
                       key={item.id}
                       className="transition hover:bg-slate-50/80"
                     >
-
                       <td className="whitespace-nowrap px-5 py-5 text-xs font-medium text-slate-500">
                         {formatDate(item.transferDate)}
                       </td>
 
                       <td className="px-5 py-5">
                         <div className="flex flex-col gap-1">
-
                           <div className="flex items-center gap-2">
                             <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
                               <Wallet size={14} />
@@ -1152,7 +1075,6 @@ export default function TransfersPage() {
                               {item.toAccount?.name || "Unknown account"}
                             </span>
                           </div>
-
                         </div>
                       </td>
 
@@ -1172,7 +1094,6 @@ export default function TransfersPage() {
 
                       <td className="px-5 py-5">
                         <div className="flex items-center justify-center gap-2">
-
                           <button
                             type="button"
                             onClick={() => openEdit(item)}
@@ -1192,22 +1113,17 @@ export default function TransfersPage() {
                             <Trash2 size={13} />
                             Delete
                           </button>
-
                         </div>
                       </td>
-
                     </tr>
                   ))}
-
                 </tbody>
-
               </table>
             </div>
           )}
 
           {/* TABLE FOOTER */}
           <div className="flex flex-wrap justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">
-
             <p className="text-[11px] text-slate-400">
               Showing {filteredTransfers.length} of {transfers.length} loaded records.
             </p>
@@ -1215,28 +1131,20 @@ export default function TransfersPage() {
             <p className="text-[11px] text-slate-400">
               Transfers are internal movements, not income or expenses.
             </p>
-
           </div>
-
         </div>
       </section>
 
-      {/* ======================================================
-          EDIT MODAL
-      ====================================================== */}
-
+      {/* EDIT MODAL */}
       {editingTransfer && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-3 backdrop-blur-sm sm:p-5">
-
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="edit-transfer-title"
             className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl"
           >
-
             <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-5 py-4 sm:px-6">
-
               <div>
                 <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-blue-600">
                   <Pencil size={14} />
@@ -1260,34 +1168,27 @@ export default function TransfersPage() {
               >
                 <X size={19} />
               </button>
-
             </div>
 
             <form
               onSubmit={handleEditSubmit}
               className="space-y-4 p-5 sm:p-6"
             >
-
               <div>
-                <label className={labelClass}>
-                  Transfer Date *
-                </label>
+                <label className={labelClass}>Transfer Date *</label>
 
-                <input
-                  type="date"
-                  required
-                  value={editForm.transferDate}
-                  onChange={(e) =>
-                    handleEditChange("transferDate", e.target.value)
-                  }
-                  className={inputClass}
-                />
+                <DatePicker
+  value={editForm.transferDate}
+  onChange={(date) =>
+    handleEditChange("transferDate", date)
+  }
+  required
+  className={`${inputClass} pl-3`}
+/>
               </div>
 
               <div>
-                <label className={labelClass}>
-                  From Account *
-                </label>
+                <label className={labelClass}>From Account *</label>
 
                 <select
                   required
@@ -1309,9 +1210,7 @@ export default function TransfersPage() {
               </div>
 
               <div>
-                <label className={labelClass}>
-                  To Account *
-                </label>
+                <label className={labelClass}>To Account *</label>
 
                 <select
                   required
@@ -1337,9 +1236,7 @@ export default function TransfersPage() {
               </div>
 
               <div>
-                <label className={labelClass}>
-                  Amount (BDT) *
-                </label>
+                <label className={labelClass}>Amount (BDT) *</label>
 
                 <div className="relative">
                   <span className="absolute left-4 top-1/2 -translate-y-1/2 font-bold text-slate-400">
@@ -1362,9 +1259,7 @@ export default function TransfersPage() {
               </div>
 
               <div>
-                <label className={labelClass}>
-                  Narration
-                </label>
+                <label className={labelClass}>Narration</label>
 
                 <textarea
                   rows={3}
@@ -1378,9 +1273,7 @@ export default function TransfersPage() {
               </div>
 
               <div>
-                <label className={labelClass}>
-                  Reference
-                </label>
+                <label className={labelClass}>Reference</label>
 
                 <input
                   maxLength={100}
@@ -1393,7 +1286,6 @@ export default function TransfersPage() {
               </div>
 
               <div className="flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:justify-end">
-
                 <button
                   type="button"
                   disabled={updating}
@@ -1420,28 +1312,21 @@ export default function TransfersPage() {
                     </>
                   )}
                 </button>
-
               </div>
-
             </form>
           </div>
         </div>
       )}
 
-      {/* ======================================================
-          DELETE CONFIRMATION MODAL
-      ====================================================== */}
-
+      {/* DELETE CONFIRMATION MODAL */}
       {deletingTransfer && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm">
-
           <div
             role="dialog"
             aria-modal="true"
             aria-labelledby="delete-transfer-title"
             className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl"
           >
-
             <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-xl bg-red-50 text-red-600">
               <Trash2 size={23} />
             </div>
@@ -1459,7 +1344,6 @@ export default function TransfersPage() {
             </p>
 
             <div className="mt-5 space-y-3 rounded-xl border border-slate-100 bg-slate-50 p-4">
-
               <div className="flex justify-between gap-3 text-sm">
                 <span className="text-slate-500">From</span>
 
@@ -1491,11 +1375,9 @@ export default function TransfersPage() {
                   {money(deletingTransfer.amount)}
                 </span>
               </div>
-
             </div>
 
             <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-
               <button
                 type="button"
                 disabled={deleting}
@@ -1523,13 +1405,10 @@ export default function TransfersPage() {
                   </>
                 )}
               </button>
-
             </div>
-
           </div>
         </div>
       )}
-
     </div>
   );
 }

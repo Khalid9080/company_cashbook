@@ -1,3 +1,4 @@
+
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -7,10 +8,10 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  /* --font-sans: var(--font-sans); */
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   --font-heading: var(--font-sans);
+
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -19,11 +20,13 @@
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
+
   --color-chart-5: var(--chart-5);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
   --color-chart-2: var(--chart-2);
   --color-chart-1: var(--chart-1);
+
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -40,6 +43,7 @@
   --color-popover: var(--popover);
   --color-card-foreground: var(--card-foreground);
   --color-card: var(--card);
+
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -50,34 +54,42 @@
 }
 
 /* ==========================================
-   XO CASHBOOK - GLOBAL CUSTOM DESIGN
+   XO CASHBOOK - FULLCALENDAR DESIGN
+   FULLCALENDAR V7 COMPATIBLE
 ========================================== */
 
-/* ==========================================
-   XO CASHBOOK - FULLCALENDAR CUSTOM DESIGN
-========================================== */
-
-.cashbook-calendar .fc {
-  --fc-border-color: #e8edf3;
-  --fc-page-bg-color: #ffffff;
-  --fc-neutral-bg-color: #f8fafc;
-  --fc-today-bg-color: #f3f5ff;
-
+.cashbook-calendar {
   font-family: inherit;
   font-size: 13px;
 }
 
-.cashbook-calendar .fc .fc-scrollgrid {
+/* Calendar Table */
+
+.cashbook-calendar table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
   border: 1px solid #e8edf3;
   border-radius: 14px;
   overflow: hidden;
 }
 
-.cashbook-calendar .fc .fc-col-header-cell {
-  background: #f8fafc;
+.cashbook-calendar th,
+.cashbook-calendar td {
+  border-color: #e8edf3;
 }
 
-.cashbook-calendar .fc .fc-col-header-cell-cushion {
+/* Calendar Header */
+
+.cashbook-calendar .cashbook-day-header {
+  background: #f8fafc;
+  border-bottom: 1px solid #e8edf3;
+}
+
+.cashbook-calendar .cashbook-day-header-inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   padding: 13px 6px;
   color: #64748b;
   font-size: 10px;
@@ -87,54 +99,83 @@
   text-decoration: none;
 }
 
-.cashbook-calendar .fc .fc-daygrid-day-frame {
+/* Calendar Date Cells */
+
+.cashbook-calendar .cashbook-day-cell {
+  position: relative;
+  box-sizing: border-box;
   min-height: 148px;
-  transition: background 0.15s ease;
+  width: 100%;
+  background: #ffffff;
+  transition:
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
-.cashbook-calendar .fc .fc-daygrid-day:hover {
-  background: #fafbff;
+.cashbook-calendar .cashbook-day-cell:hover {
+  background-color: #fafbff;
 }
 
-.cashbook-calendar .fc .fc-daygrid-day-number {
-  padding: 8px 10px;
+/* Date Number Area */
+
+.cashbook-calendar .cashbook-day-top {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 8px 10px 2px;
+}
+
+.cashbook-calendar .cashbook-day-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0 7px;
+  border-radius: 50%;
   color: #475569;
   font-size: 12px;
   font-weight: 800;
   text-decoration: none;
+  transition: all 0.2s ease;
 }
 
-.cashbook-calendar .fc .fc-day-today {
-  background: #f5f6ff !important;
+/* Selected Date */
+
+.cashbook-calendar .cashbook-selected-day {
+  background: #eef2ff !important;
+  border-radius: 10px !important;
+  box-shadow: inset 0 0 0 2px #6366f1 !important;
 }
 
-.cashbook-calendar .fc .fc-day-today .fc-daygrid-day-number {
-  color: #4f46e5;
+.cashbook-calendar .cashbook-selected-day:hover {
+  background: #e0e7ff !important;
 }
 
-.cashbook-calendar .fc .fc-daygrid-day-events {
-  margin: 2px 5px 5px !important;
-  min-height: 0 !important;
+.cashbook-calendar .cashbook-selected-day-number {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  min-width: 28px !important;
+  min-height: 28px !important;
+  padding: 0 8px !important;
+  border-radius: 50% !important;
+  background: #4f46e5 !important;
+  color: #ffffff !important;
+  font-size: 12px !important;
+  font-weight: 850 !important;
+  text-decoration: none !important;
+  box-shadow: 0 2px 6px rgba(79, 70, 229, 0.25);
 }
 
-.cashbook-calendar .fc .fc-daygrid-event-harness {
-  margin: 0 !important;
+/* Calendar Events Area */
+
+.cashbook-calendar .cashbook-day-events {
+  margin: 2px 5px 5px;
+  min-height: 0;
 }
 
-.cashbook-calendar .fc .fc-daygrid-event {
-  margin: 2px 0 5px !important;
-  padding: 0 !important;
-  border: 0 !important;
-  background: transparent !important;
-  white-space: normal !important;
-  cursor: pointer;
-}
-
-.cashbook-calendar .fc .fc-event-main {
-  color: inherit !important;
-  white-space: normal !important;
-  overflow: visible !important;
-}
+/* Daily Cashbook Card */
 
 .cashbook-event-content {
   display: flex;
@@ -146,13 +187,17 @@
   border-radius: 8px;
   background: #ffffff;
   white-space: normal;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .cashbook-event-content:hover {
   border-color: #c7d2fe;
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
 }
+
+/* Transaction Lines */
 
 .cashbook-event-line {
   display: flex;
@@ -174,6 +219,8 @@
   white-space: nowrap;
 }
 
+/* Transaction Colors */
+
 .cashbook-received strong {
   color: #059669;
 }
@@ -190,11 +237,19 @@
   color: #ea580c;
 }
 
+.cashbook-opening strong {
+  color: #4f46e5;
+}
+
+/* No Activity */
+
 .cashbook-no-activity {
   color: #a0aaba;
   font-size: 10px;
   padding: 2px 0;
 }
+
+/* Closing Balance */
 
 .cashbook-event-closing {
   display: flex;
@@ -219,26 +274,40 @@
   white-space: nowrap;
 }
 
-/* Responsive Calendar */
+/* ==========================================
+   RESPONSIVE CALENDAR
+========================================== */
 
 @media (max-width: 768px) {
-  .cashbook-calendar .fc .fc-daygrid-day-frame {
+
+  .cashbook-calendar .cashbook-day-cell {
     min-height: 112px;
   }
 
-  .cashbook-calendar .fc .fc-col-header-cell-cushion {
+  .cashbook-calendar .cashbook-day-header-inner {
     padding: 9px 2px;
     font-size: 9px;
     letter-spacing: 0;
   }
 
-  .cashbook-calendar .fc .fc-daygrid-day-number {
-    padding: 6px;
+  .cashbook-calendar .cashbook-day-top {
+    padding: 6px 5px 2px;
+  }
+
+  .cashbook-calendar .cashbook-day-number {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0 5px;
     font-size: 11px;
   }
 
-  .cashbook-calendar .fc .fc-daygrid-day-events {
-    margin: 1px 2px 3px !important;
+  .cashbook-calendar .cashbook-selected-day-number {
+    min-width: 26px !important;
+    min-height: 26px !important;
+  }
+
+  .cashbook-calendar .cashbook-day-events {
+    margin: 1px 2px 3px;
   }
 
   .cashbook-event-content {
@@ -253,7 +322,7 @@
 
   .cashbook-event-line span,
   .cashbook-event-closing span {
-    display: none;
+    display: inline;
   }
 
   .cashbook-event-line strong,
@@ -264,66 +333,52 @@
   .cashbook-event-closing {
     padding-top: 4px;
   }
+
+  .cashbook-calendar .cashbook-selected-day {
+    box-shadow: inset 0 0 0 2px #6366f1 !important;
+  }
 }
 
-/* Selected Calendar Date */
-
-.cashbook-calendar .fc .fc-daygrid-day.cashbook-selected-day {
-  background: #eef2ff !important;
-}
-
-.cashbook-calendar .fc .fc-daygrid-day.cashbook-selected-day
-.fc-daygrid-day-frame {
-  box-shadow: inset 0 0 0 2px #6366f1;
-  border-radius: 8px;
-}
-
-.cashbook-calendar .fc .fc-daygrid-day.cashbook-selected-day
-.fc-daygrid-day-number {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 26px;
-  height: 26px;
-  margin: 4px;
-  padding: 0 7px;
-  border-radius: 50%;
-  background: #4f46e5;
-  color: #ffffff;
-}
-
-.cashbook-opening strong {
-  color: #4f46e5;
-}
-.cashbook-selected-day {
-  background-color: #eef2ff !important;
-}
+/* ==========================================
+   XO CASHBOOK - GLOBAL THEME VARIABLES
+========================================== */
 
 :root {
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
+
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.145 0 0);
+
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
+
   --primary: oklch(0.205 0 0);
   --primary-foreground: oklch(0.985 0 0);
+
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
+
   --muted: oklch(0.97 0 0);
   --muted-foreground: oklch(0.556 0 0);
+
   --accent: oklch(0.97 0 0);
   --accent-foreground: oklch(0.205 0 0);
+
   --destructive: oklch(0.577 0.245 27.325);
+
   --border: oklch(0.922 0 0);
   --input: oklch(0.922 0 0);
   --ring: oklch(0.708 0 0);
+
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
+
   --radius: 0.625rem;
+
   --sidebar: oklch(0.985 0 0);
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
@@ -334,30 +389,42 @@
   --sidebar-ring: oklch(0.708 0 0);
 }
 
+/* Dark Theme */
+
 .dark {
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
+
   --card: oklch(0.205 0 0);
   --card-foreground: oklch(0.985 0 0);
+
   --popover: oklch(0.205 0 0);
   --popover-foreground: oklch(0.985 0 0);
+
   --primary: oklch(0.922 0 0);
   --primary-foreground: oklch(0.205 0 0);
+
   --secondary: oklch(0.269 0 0);
   --secondary-foreground: oklch(0.985 0 0);
+
   --muted: oklch(0.269 0 0);
   --muted-foreground: oklch(0.708 0 0);
+
   --accent: oklch(0.269 0 0);
   --accent-foreground: oklch(0.985 0 0);
+
   --destructive: oklch(0.704 0.191 22.216);
+
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
   --ring: oklch(0.556 0 0);
+
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
+
   --sidebar: oklch(0.205 0 0);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.488 0.243 264.376);
@@ -368,13 +435,19 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
+/* ==========================================
+   BASE STYLES
+========================================== */
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
+
   body {
     @apply bg-background text-foreground;
   }
+
   html {
     @apply font-sans;
   }

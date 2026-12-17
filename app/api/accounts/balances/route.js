@@ -2,9 +2,16 @@
 import { NextResponse } from "next/server";
 import prisma from "../../../../lib/prisma";
 
+// ======================================================
+// DATE HELPERS
+// ======================================================
+
 // Validate YYYY-MM-DD without accepting impossible dates.
 function isValidDate(value) {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(value)
+  ) {
     return false;
   }
 
@@ -16,8 +23,41 @@ function isValidDate(value) {
   );
 }
 
+// Get current date using Bangladesh timezone.
+function getTodayInDhaka() {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Dhaka",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+
+  const values = Object.fromEntries(
+    parts.map((part) => [part.type, part.value])
+  );
+
+  return `${values.year}-${values.month}-${values.day}`;
+}
+
+// Get the start of the day after the requested date.
+// This makes the entire requested date inclusive.
+function getNextDayStart(value) {
+  const [year, month, day] = value.split("-").map(Number);
+
+  return new Date(Date.UTC(year, month - 1, day + 1));
+}
+
+// Format Date into YYYY-MM-DD.
+function dateString(value) {
+  return value.toISOString().slice(0, 10);
+}
+
+// ======================================================
+// MONEY HELPERS
+// ======================================================
+
 // Convert Decimal values into integer paisa.
-// This avoids JavaScript floating-point calculation errors.
+// Avoid JavaScript floating-point calculation errors.
 function toPaisa(value) {
   const raw =
     value && typeof value.toFixed === "function"
@@ -38,31 +78,35 @@ function toPaisa(value) {
   return match[1] === "-" ? -result : result;
 }
 
-// Convert integer paisa back into a precise decimal string.
+// Convert integer paisa back into decimal string.
 function formatMoney(paisa) {
   const negative = paisa < 0n;
   const absolute = negative ? -paisa : paisa;
 
   const whole = absolute / 100n;
-  const fraction = (absolute % 100n).toString().padStart(2, "0");
+  const fraction = (absolute % 100n)
+    .toString()
+    .padStart(2, "0");
 
   return `${negative ? "-" : ""}${whole}.${fraction}`;
 }
 
-function dateString(value) {
-  return value.toISOString().slice(0, 10);
-}
+// ======================================================
+// GET: CALCULATE ACCOUNT BALANCES
+// ======================================================
 
-// GET: Calculate balances for all accounts.
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
 
-    const asOf = searchParams.get("asOf");
+    const requestedAsOf = searchParams.get("asOf");
     const accountId = searchParams.get("accountId");
 
-    // Validate optional historical date.
-    if (asOf && !isValidDate(asOf)) {
+    // If asOf is not supplied, use today's Bangladesh date.
+    const asOf = requestedAsOf || getTodayInDhaka();
+
+    // Validate requested date.
+    if (!isValidDate(asOf)) {
       return NextResponse.json(
         {
           success: false,
@@ -72,11 +116,14 @@ export async function GET(request) {
       );
     }
 
-    const asOfDate = asOf
-      ? new Date(`${asOf}T00:00:00.000Z`)
-      : null;
+    const asOfDate = new Date(`${asOf}T00:00:00.000Z`);
 
-    // Fetch accounts, including inactive accounts.
+    const nextDayStart = getNextDayStart(asOf);
+
+    // ==================================================
+    // FETCH ACCOUNTS
+    // ==================================================
+
     let accounts = await prisma.account.findMany({
       orderBy: [
         { isActive: "desc" },
@@ -84,7 +131,7 @@ export async function GET(request) {
       ],
     });
 
-    // Optional single-account lookup.
+    // Optional single account lookup.
     if (accountId) {
       const selectedAccount = accounts.find(
         (account) => account.id === accountId
@@ -103,13 +150,17 @@ export async function GET(request) {
       accounts = [selectedAccount];
     }
 
-    // Handle empty account database.
+    // ==================================================
+    // EMPTY ACCOUNT DATABASE
+    // ==================================================
+
     if (accounts.length === 0) {
       return NextResponse.json({
         success: true,
         message: "No accounts found.",
-        asOf: asOf || null,
+        asOf,
         count: 0,
+
         summary: {
           activeAccountCount: 0,
           totalActiveCashBalance: "0.00",
@@ -117,11 +168,15 @@ export async function GET(request) {
           totalActiveBalance: "0.00",
           unverifiedActiveAccounts: 0,
         },
+
         data: [],
       });
     }
 
-    // Find earliest account opening date.
+    // ==================================================
+    // DETERMINE DATE RANGE
+    // ==================================================
+
     const earliestOpeningDate = accounts.reduce(
       (earliest, account) =>
         account.openingDate < earliest
@@ -130,20 +185,22 @@ export async function GET(request) {
       accounts[0].openingDate
     );
 
-    // Avoid querying transactions when all accounts
-    // were opened after the requested historical date.
+    // Query only when at least one account existed
+    // by the requested date.
     const shouldQuery =
-      !asOfDate || earliestOpeningDate <= asOfDate;
+      earliestOpeningDate < nextDayStart;
 
     const dateFilter = {
-      ...(shouldQuery
-        ? { gte: earliestOpeningDate }
-        : { gte: asOfDate || earliestOpeningDate }),
-      ...(asOfDate ? { lte: asOfDate } : {}),
+      gte: earliestOpeningDate,
+      lt: nextDayStart,
     };
 
     let transactions = [];
     let transfers = [];
+
+    // ==================================================
+    // FETCH TRANSACTIONS AND TRANSFERS
+    // ==================================================
 
     if (shouldQuery) {
       [transactions, transfers] = await Promise.all([
@@ -151,6 +208,7 @@ export async function GET(request) {
           where: {
             transactionDate: dateFilter,
           },
+
           select: {
             accountId: true,
             transactionDate: true,
@@ -163,6 +221,7 @@ export async function GET(request) {
           where: {
             transferDate: dateFilter,
           },
+
           select: {
             fromAccountId: true,
             toAccountId: true,
@@ -173,7 +232,10 @@ export async function GET(request) {
       ]);
     }
 
-    // Initialize account-wise calculation records.
+    // ==================================================
+    // INITIALIZE ACCOUNT CALCULATIONS
+    // ==================================================
+
     const calculations = new Map();
 
     for (const account of accounts) {
@@ -186,7 +248,10 @@ export async function GET(request) {
       });
     }
 
-    // Calculate Received and Payment.
+    // ==================================================
+    // CALCULATE RECEIVED AND PAYMENT
+    // ==================================================
+
     for (const transaction of transactions) {
       const record = calculations.get(transaction.accountId);
 
@@ -194,12 +259,13 @@ export async function GET(request) {
 
       const { account } = record;
 
-      // Ignore entries before account opening.
+      // Ignore transactions before account opening.
       if (transaction.transactionDate < account.openingDate) {
         continue;
       }
 
-      if (asOfDate && transaction.transactionDate > asOfDate) {
+      // Ignore future transactions.
+      if (transaction.transactionDate >= nextDayStart) {
         continue;
       }
 
@@ -212,13 +278,27 @@ export async function GET(request) {
       }
     }
 
-    // Calculate Transfer In and Transfer Out.
+    // ==================================================
+    // CALCULATE TRANSFER IN AND TRANSFER OUT
+    // ==================================================
+
     for (const transfer of transfers) {
+      // Ignore future transfers.
+      if (transfer.transferDate >= nextDayStart) {
+        continue;
+      }
+
       const amount = toPaisa(transfer.amount);
 
-      const source = calculations.get(transfer.fromAccountId);
-      const destination = calculations.get(transfer.toAccountId);
+      const source = calculations.get(
+        transfer.fromAccountId
+      );
 
+      const destination = calculations.get(
+        transfer.toAccountId
+      );
+
+      // Source account: Transfer Out.
       if (
         source &&
         transfer.transferDate >= source.account.openingDate
@@ -226,6 +306,7 @@ export async function GET(request) {
         source.transferOut += amount;
       }
 
+      // Destination account: Transfer In.
       if (
         destination &&
         transfer.transferDate >= destination.account.openingDate
@@ -234,15 +315,24 @@ export async function GET(request) {
       }
     }
 
-    // Calculate final account balances.
+    // ==================================================
+    // CALCULATE FINAL ACCOUNT BALANCES
+    // ==================================================
+
     const data = [];
 
     for (const record of calculations.values()) {
-      const { account, received, payment, transferIn, transferOut } =
-        record;
+      const {
+        account,
+        received,
+        payment,
+        transferIn,
+        transferOut,
+      } = record;
 
+      // Account must have been opened by requested date.
       const isOpenAsOfDate =
-        !asOfDate || account.openingDate <= asOfDate;
+        account.openingDate < nextDayStart;
 
       const openingBalance = isOpenAsOfDate
         ? toPaisa(account.openingBalance)
@@ -262,8 +352,11 @@ export async function GET(request) {
         isActive: account.isActive,
 
         openingDate: dateString(account.openingDate),
+
         openingBalance: formatMoney(openingBalance),
-        openingBalanceVerified: account.openingBalanceVerified,
+
+        openingBalanceVerified:
+          account.openingBalanceVerified,
 
         isOpenAsOfDate,
 
@@ -275,43 +368,60 @@ export async function GET(request) {
 
         currentBalance: formatMoney(currentBalance),
 
-        verificationStatus: account.openingBalanceVerified
-          ? "VERIFIED"
-          : "UNVERIFIED",
+        verificationStatus:
+          account.openingBalanceVerified
+            ? "VERIFIED"
+            : "UNVERIFIED",
       });
     }
 
-    // Calculate active account summaries.
+    // ==================================================
+    // ACTIVE ACCOUNT SUMMARY
+    // ==================================================
+
     const activeAccounts = data.filter(
       (account) => account.isActive
     );
 
     const totalActiveCashBalance = activeAccounts
-      .filter((account) => account.accountType === "CASH")
+      .filter(
+        (account) => account.accountType === "CASH"
+      )
       .reduce(
-        (sum, account) => sum + toPaisa(account.currentBalance),
+        (sum, account) =>
+          sum + toPaisa(account.currentBalance),
         0n
       );
 
     const totalActiveBankBalance = activeAccounts
-      .filter((account) => account.accountType === "BANK")
+      .filter(
+        (account) => account.accountType === "BANK"
+      )
       .reduce(
-        (sum, account) => sum + toPaisa(account.currentBalance),
+        (sum, account) =>
+          sum + toPaisa(account.currentBalance),
         0n
       );
 
     const totalActiveBalance =
-      totalActiveCashBalance + totalActiveBankBalance;
+      totalActiveCashBalance +
+      totalActiveBankBalance;
 
-    const unverifiedActiveAccounts = activeAccounts.filter(
-      (account) => !account.openingBalanceVerified
-    ).length;
+    const unverifiedActiveAccounts =
+      activeAccounts.filter(
+        (account) => !account.openingBalanceVerified
+      ).length;
+
+    // ==================================================
+    // RESPONSE
+    // ==================================================
 
     return NextResponse.json({
       success: true,
+
       message: "Account balances calculated successfully.",
 
-      asOf: asOf || null,
+      asOf,
 
       count: data.length,
 
@@ -337,7 +447,10 @@ export async function GET(request) {
     });
 
   } catch (error) {
-    console.error("Account Balance API error:", error);
+    console.error(
+      "Account Balance API error:",
+      error
+    );
 
     return NextResponse.json(
       {

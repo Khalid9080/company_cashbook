@@ -18,7 +18,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-
+import DatePicker from "@/components/ui/DatePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -664,14 +664,18 @@ export default function TransactionsPage() {
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700">
                   Transaction date <span className="text-rose-500">*</span>
                 </label>
-                <Input
-                  type="date"
-                  required
-                  value={form.transactionDate}
-                  onChange={(e) => setForm({ ...form, transactionDate: e.target.value })}
-                  min={selectedAccount?.openingDate?.slice(0, 10)}
-                  className="h-11 rounded-xl border-slate-200 bg-slate-50/70 text-sm shadow-none focus-visible:ring-2 focus-visible:ring-indigo-100"
-                />
+                <DatePicker
+  value={form.transactionDate}
+  onChange={(date) =>
+    setForm((prev) => ({
+      ...prev,
+      transactionDate: date,
+    }))
+  }
+  min={selectedAccount?.openingDate?.slice(0, 10)}
+  required
+  className="h-11 rounded-xl border border-slate-200 bg-white pl-3 text-sm"
+/>
               </div>
 
               <div>
@@ -855,22 +859,20 @@ export default function TransactionsPage() {
             <div className="grid grid-cols-1 gap-3 border-b border-slate-100 bg-slate-50/70 p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] lg:items-end lg:p-5">
               <div>
                 <label className="mb-1.5 block text-[11px] font-semibold text-slate-500">From date</label>
-                <Input
-                  type="date"
-                  value={dateFrom}
-                  onChange={(e) => setDateFrom(e.target.value)}
-                  className="h-10 rounded-xl border-slate-200 bg-white text-sm shadow-none"
-                />
+                <DatePicker
+  value={dateFrom}
+  onChange={setDateFrom}
+  className="h-10 rounded-xl border border-slate-200 bg-white pl-3 text-sm"
+/>
               </div>
 
               <div>
                 <label className="mb-1.5 block text-[11px] font-semibold text-slate-500">To date</label>
-                <Input
-                  type="date"
-                  value={dateTo}
-                  onChange={(e) => setDateTo(e.target.value)}
-                  className="h-10 rounded-xl border-slate-200 bg-white text-sm shadow-none"
-                />
+                <DatePicker
+  value={dateTo}
+  onChange={setDateTo}
+  className="h-10 rounded-xl border border-slate-200 bg-white pl-3 text-sm"
+/>
               </div>
 
               <Button
@@ -1184,12 +1186,17 @@ export default function TransactionsPage() {
 
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-slate-700">Reference</label>
-                <Input
-                  maxLength={100}
-                  value={editForm.reference}
-                  onChange={(e) => setEditForm({ ...editForm, reference: e.target.value })}
-                  className="h-11 rounded-xl border-slate-200"
-                />
+              <DatePicker
+  value={editForm.transactionDate}
+  onChange={(date) =>
+    setEditForm((prev) => ({
+      ...prev,
+      transactionDate: date,
+    }))
+  }
+  required
+  className="h-11 rounded-xl border border-slate-200 bg-white pl-3 text-sm"
+/>
               </div>
 
               <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">

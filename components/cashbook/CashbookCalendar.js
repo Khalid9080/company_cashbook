@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -35,7 +34,6 @@ function normalizeDate(value) {
   return String(value).slice(0, 10);
 }
 
-// Local date formatter (avoids UTC timezone shifts)
 function getLocalDateString(date = new Date()) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -93,7 +91,10 @@ function countDays(start, end) {
 
   if (!Number.isFinite(startTime) || !Number.isFinite(endTime)) return 0;
 
-  return Math.max(0, Math.floor((endTime - startTime) / 86400000) + 1);
+  return Math.max(
+    0,
+    Math.floor((endTime - startTime) / 86400000) + 1
+  );
 }
 
 function isAccountOpenOnDay(day, account, period) {
@@ -133,24 +134,28 @@ const entryTypes = {
     background: "bg-emerald-50",
     sign: "+",
   },
+
   PAYMENT: {
     label: "Payment",
     color: "text-rose-700",
     background: "bg-rose-50",
     sign: "−",
   },
+
   TRANSFER_IN: {
     label: "Transfer In",
     color: "text-blue-700",
     background: "bg-blue-50",
     sign: "+",
   },
+
   TRANSFER_OUT: {
     label: "Transfer Out",
     color: "text-orange-700",
     background: "bg-orange-50",
     sign: "−",
   },
+
   OPENING_BALANCE: {
     label: "Opening Balance",
     color: "text-indigo-700",
@@ -172,8 +177,6 @@ const calendarPlugins = [
 export default function CashbookCalendar() {
   const calendarRef = useRef(null);
 
-  // STATES
-
   const [accounts, setAccounts] = useState([]);
   const [accountId, setAccountId] = useState("");
   const [month, setMonth] = useState("");
@@ -184,11 +187,75 @@ export default function CashbookCalendar() {
 
   const [accountsLoading, setAccountsLoading] = useState(true);
   const [loading, setLoading] = useState(false);
+
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const [accountRefreshKey, setAccountRefreshKey] = useState(0);
 
+  // ======================================================
+  // AUTOMATIC TRANSFER SYNCHRONIZATION
+  // ======================================================
+
+  useEffect(() => {
+    function refreshForTransfer(detail) {
+      if (!detail || detail.entity !== "transfer") return;
+
+      const affectedAccountIds = Array.isArray(detail.accountIds)
+        ? detail.accountIds.map((id) => String(id))
+        : [];
+
+      if (
+        affectedAccountIds.length > 0 &&
+        !affectedAccountIds.includes(String(accountId))
+      ) {
+        return;
+      }
+
+      setRefreshKey((current) => current + 1);
+    }
+
+    function handleSameTab(event) {
+      refreshForTransfer(event.detail);
+    }
+
+    function handleOtherTab(event) {
+      if (
+        event.key !== "xo-cashbook-data-changed" ||
+        !event.newValue
+      ) {
+        return;
+      }
+
+      try {
+        refreshForTransfer(JSON.parse(event.newValue));
+      } catch (syncError) {
+        console.error(
+          "Unable to read cashbook sync notification:",
+          syncError
+        );
+      }
+    }
+
+    window.addEventListener(
+      "xo-cashbook-data-changed",
+      handleSameTab
+    );
+
+    window.addEventListener("storage", handleOtherTab);
+
+    return () => {
+      window.removeEventListener(
+        "xo-cashbook-data-changed",
+        handleSameTab
+      );
+
+      window.removeEventListener("storage", handleOtherTab);
+    };
+  }, [accountId]);
+
+  // ======================================================
   // INITIALIZE CURRENT MONTH
+  // ======================================================
 
   useEffect(() => {
     const now = new Date();
@@ -200,7 +267,9 @@ export default function CashbookCalendar() {
     setMonth(currentMonth);
   }, []);
 
+  // ======================================================
   // LOAD ACTIVE ACCOUNTS
+  // ======================================================
 
   useEffect(() => {
     const controller = new AbortController();
@@ -218,10 +287,14 @@ export default function CashbookCalendar() {
         const result = await response.json();
 
         if (!response.ok || !result?.success) {
-          throw new Error(result?.message || "Failed to load accounts.");
+          throw new Error(
+            result?.message || "Failed to load accounts."
+          );
         }
 
-        const accountList = Array.isArray(result.data) ? result.data : [];
+        const accountList = Array.isArray(result.data)
+          ? result.data
+          : [];
 
         const activeAccounts = accountList.filter(
           (account) => account?.isActive
@@ -230,8 +303,9 @@ export default function CashbookCalendar() {
         setAccounts(activeAccounts);
 
         const preferredAccount =
-          activeAccounts.find((account) => account.accountType === "CASH") ||
-          activeAccounts[0];
+          activeAccounts.find(
+            (account) => account.accountType === "CASH"
+          ) || activeAccounts[0];
 
         setAccountId(preferredAccount?.id || "");
       } catch (err) {
@@ -271,7 +345,8 @@ export default function CashbookCalendar() {
         const url =
           `/api/reports/monthly-cashbook?accountId=${encodeURIComponent(
             accountId
-          )}` + `&month=${encodeURIComponent(month)}`;
+          )}` +
+          `&month=${encodeURIComponent(month)}`;
 
         const response = await fetch(url, {
           cache: "no-store",
@@ -296,8 +371,6 @@ export default function CashbookCalendar() {
           isAccountOpenOnDay(day, result.account, result.period)
         );
 
-        // AUTOMATICALLY SELECT TODAY WHEN VALID
-
         const today = getLocalDateString();
 
         const periodStart =
@@ -320,7 +393,8 @@ export default function CashbookCalendar() {
           today <= periodEnd;
 
         const todayIsOperational =
-          !accountOperationalStart || today >= accountOperationalStart;
+          !accountOperationalStart ||
+          today >= accountOperationalStart;
 
         const todayIsOpen =
           todayIsWithinPeriod &&
@@ -333,9 +407,10 @@ export default function CashbookCalendar() {
             ));
 
         setSelectedDate(
-          todayIsOpen ? today : normalizeDate(firstOpenDay?.date) || null
+          todayIsOpen
+            ? today
+            : normalizeDate(firstOpenDay?.date) || null
         );
-
       } catch (err) {
         if (err.name !== "AbortError") {
           setReport(null);
@@ -477,14 +552,23 @@ export default function CashbookCalendar() {
     }
   }, []);
 
-  // HIGHLIGHT SELECTED DATE
+  const handleDayCellClass = useCallback(
+    (info) => {
+      const cellDate = getLocalDateString(info.date);
 
- const handleDayCellClass = useCallback(
+      return cellDate === selectedDate
+        ? "cashbook-selected-day"
+        : "";
+    },
+    [selectedDate]
+  );
+
+  const handleDayNumberClass = useCallback(
   (info) => {
     const cellDate = getLocalDateString(info.date);
 
     return cellDate === selectedDate
-      ? "cashbook-selected-day"
+      ? "cashbook-selected-day-number"
       : "";
   },
   [selectedDate]
@@ -498,8 +582,6 @@ export default function CashbookCalendar() {
     calendarRef.current?.getApi().next();
   };
 
-  // TODAY BUTTON
-
   const goToday = () => {
     const today = getLocalDateString();
 
@@ -507,8 +589,6 @@ export default function CashbookCalendar() {
 
     calendarRef.current?.getApi().today();
   };
-
-  // MONTH PICKER
 
   const handleMonthChange = (event) => {
     const nextMonth = event.target.value;
@@ -538,7 +618,9 @@ export default function CashbookCalendar() {
   );
 
   const selectedEntries = useMemo(() => {
-    const entries = Array.isArray(report?.entries) ? report.entries : [];
+    const entries = Array.isArray(report?.entries)
+      ? report.entries
+      : [];
 
     return entries.filter(
       (entry) => normalizeDate(entry.date) === selectedDate
@@ -555,7 +637,11 @@ export default function CashbookCalendar() {
 
   const selectedDateIsOpen = selectedDate
     ? selectedDay
-      ? isAccountOpenOnDay(selectedDay, report?.account, report?.period)
+      ? isAccountOpenOnDay(
+          selectedDay,
+          report?.account,
+          report?.period
+        )
       : !operationalStartDate || selectedDate >= operationalStartDate
     : false;
 
@@ -618,13 +704,16 @@ export default function CashbookCalendar() {
   // ======================================================
 
   const periodStart =
-    normalizeDate(report?.period?.startDate) || (month ? `${month}-01` : "");
+    normalizeDate(report?.period?.startDate) ||
+    (month ? `${month}-01` : "");
 
   const periodEnd =
-    normalizeDate(report?.period?.endDate) || (month ? getMonthEnd(month) : "");
+    normalizeDate(report?.period?.endDate) ||
+    (month ? getMonthEnd(month) : "");
 
   const totalCalendarDays =
-    report?.period?.totalCalendarDays ?? countDays(periodStart, periodEnd);
+    report?.period?.totalCalendarDays ??
+    countDays(periodStart, periodEnd);
 
   const accountOpenDays =
     report?.period?.accountOpenDays ??
@@ -711,7 +800,6 @@ export default function CashbookCalendar() {
       <div className="mx-auto max-w-[1600px] space-y-6">
 
         {/* HEADER */}
-
         <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
           <div>
             <div className="mb-1 flex items-center gap-2">
@@ -733,6 +821,7 @@ export default function CashbookCalendar() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <label className="text-xs font-semibold text-slate-500">
               SELECT ACCOUNT
+
               <select
                 value={accountId}
                 onChange={(event) => {
@@ -762,14 +851,15 @@ export default function CashbookCalendar() {
         </div>
 
         {/* ACCOUNT STATUS */}
-
         {selectedAccount && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
             <div>
               <p className="text-xs text-slate-500">Current account</p>
+
               <p className="font-semibold text-slate-900">
                 {selectedAccount.name}
               </p>
+
               <p className="mt-0.5 text-xs text-slate-500">
                 Opened: {normalizeDate(selectedAccount.openingDate) || "—"}
               </p>
@@ -796,10 +886,10 @@ export default function CashbookCalendar() {
         )}
 
         {/* ERROR */}
-
         {error && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
             <span>{error}</span>
+
             <button
               type="button"
               onClick={() => {
@@ -817,7 +907,6 @@ export default function CashbookCalendar() {
         )}
 
         {/* MONTHLY SUMMARY */}
-
         {summaryCards.length > 0 && (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-8">
             {summaryCards.map((card) => (
@@ -831,7 +920,9 @@ export default function CashbookCalendar() {
               >
                 <p
                   className={`text-xs font-medium ${
-                    card.highlight ? "text-slate-300" : "text-slate-500"
+                    card.highlight
+                      ? "text-slate-300"
+                      : "text-slate-500"
                   }`}
                 >
                   {card.label}
@@ -850,12 +941,12 @@ export default function CashbookCalendar() {
         )}
 
         {/* ACCOUNT NOT OPENED MESSAGE */}
-
         {accountNotOpenedThisMonth && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
             <p className="font-semibold text-amber-900">
               Account was not opened during this month.
             </p>
+
             <p className="mt-1 text-sm text-amber-800">
               This calendar month is before the account opening date. No
               opening, closing, or running balance is calculated for these
@@ -865,20 +956,18 @@ export default function CashbookCalendar() {
         )}
 
         {/* CALENDAR + DAILY DETAILS */}
-
         <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
 
           {/* CALENDAR */}
-
           <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-5">
 
             {/* CALENDAR HEADER */}
-
             <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
                   {calendarTitle || monthLabel(month)}
                 </h2>
+
                 <p className="mt-1 text-xs text-slate-500">
                   Select any date to view its cashbook details.
                 </p>
@@ -887,6 +976,7 @@ export default function CashbookCalendar() {
               <div className="flex flex-wrap items-end gap-2">
                 <label className="text-xs font-semibold text-slate-500">
                   MONTH
+
                   <input
                     type="month"
                     value={month}
@@ -929,20 +1019,22 @@ export default function CashbookCalendar() {
             </div>
 
             {/* LEGEND */}
-
             <div className="mb-4 flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-600">
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" />
                 Received
               </span>
+
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-rose-500" />
                 Payment
               </span>
+
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-blue-500" />
                 Transfer In
               </span>
+
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-orange-500" />
                 Transfer Out
@@ -950,7 +1042,6 @@ export default function CashbookCalendar() {
             </div>
 
             {/* CALENDAR BODY */}
-
             <div className="cashbook-calendar relative">
               {loading && (
                 <div className="absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-white/75 backdrop-blur-[2px]">
@@ -979,8 +1070,8 @@ export default function CashbookCalendar() {
                   eventContent={renderEventContent}
                   eventClick={handleEventClick}
                   dateClick={handleDateClick}
-                  // dayCellClassNames={handleDayCellClassNames}
                   dayCellClass={handleDayCellClass}
+                  dayCellTopInnerClass={handleDayNumberClass}
                   datesSet={handleDatesSet}
                   editable={false}
                   selectable={false}
@@ -993,7 +1084,6 @@ export default function CashbookCalendar() {
             </div>
 
             {/* CALENDAR FOOTER */}
-
             {report && (
               <div className="mt-4 flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
                 <span>{totalCalendarDays} calendar days</span>
@@ -1007,7 +1097,6 @@ export default function CashbookCalendar() {
           </section>
 
           {/* DAILY CASHBOOK DETAILS */}
-
           <aside className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="border-b border-slate-100 pb-4">
               <p className="text-xs font-semibold uppercase tracking-wider text-indigo-600">
@@ -1061,7 +1150,6 @@ export default function CashbookCalendar() {
             ) : (
               <>
                 {/* DAILY SUMMARY */}
-
                 <div className="mt-5 grid grid-cols-2 gap-2">
                   {dailyCards.map((card) => (
                     <div
@@ -1074,7 +1162,9 @@ export default function CashbookCalendar() {
                     >
                       <p
                         className={`text-xs ${
-                          card.highlight ? "text-slate-300" : "text-slate-500"
+                          card.highlight
+                            ? "text-slate-300"
+                            : "text-slate-500"
                         }`}
                       >
                         {card.label}
@@ -1082,7 +1172,9 @@ export default function CashbookCalendar() {
 
                       <p
                         className={`mt-1 break-all text-sm font-bold ${
-                          card.highlight ? "text-white" : "text-slate-900"
+                          card.highlight
+                            ? "text-white"
+                            : "text-slate-900"
                         }`}
                       >
                         {money(card.value)}
@@ -1092,7 +1184,6 @@ export default function CashbookCalendar() {
                 </div>
 
                 {/* DAILY TRANSACTIONS */}
-
                 <div className="mt-6">
                   <div className="flex items-center justify-between">
                     <h3 className="font-bold text-slate-900">
@@ -1183,7 +1274,6 @@ export default function CashbookCalendar() {
         </div>
 
         {/* ACCOUNT LOADING / EMPTY STATES */}
-
         {accountsLoading && (
           <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-500">
             Loading accounts...

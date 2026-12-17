@@ -21,6 +21,7 @@ import {
   Building2,
 } from "lucide-react";
 
+import DatePicker from "../../components/ui/DatePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -1159,14 +1160,13 @@ export default function AccountsPage() {
                       Opening Date *
                     </label>
 
-                    <Input
+                  <DatePicker
                       required
-                      type="date"
                       value={form.openingDate}
-                      onChange={(e) =>
+                      onChange={(value) =>
                         setForm({
                           ...form,
-                          openingDate: e.target.value,
+                          openingDate: value,
                         })
                       }
                       className="h-12 rounded-xl border-slate-200"

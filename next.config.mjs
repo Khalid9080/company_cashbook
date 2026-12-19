@@ -1,11 +1,12 @@
-
-
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
 
-  allowedDevOrigins: ["192.168.68.103"],
+  allowedDevOrigins: [
+    "192.168.68.103",
+    "192.168.68.118",
+  ],
 
   turbopack: {
     rules: {
@@ -18,4 +19,3 @@ const nextConfig = {
 };
 
 export default nextConfig;
-

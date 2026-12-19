@@ -1,52 +1,60 @@
 
 import { NextResponse } from "next/server";
 
+
 import {
   parseReportFilters,
   buildCashbookReport,
+  iterateCashbookLedger,
   ReportValidationError,
 } from "../../../../lib/reports/cashbook-report";
+
+// export const runtime = "nodejs";
+// export const dynamic = "force-dynamic";
 
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
 
-    // 1. Validate report filters
     const filters = parseReportFilters(searchParams);
 
-    // 2. Generate report using shared engine
     const report = await buildCashbookReport(filters);
 
-    // 3. Return summary report
-    return NextResponse.json(
-      {
-        success: true,
-        message: "Financial summary generated successfully.",
+    // Show a limited ledger preview on the page.
+    // Full ledger remains available in PDF and Excel exports.
+    const ledgerPreview = [];
+    const PREVIEW_LIMIT = 300;
 
-        generatedAt: new Date().toISOString(),
+    for await (const entry of iterateCashbookLedger(
+      filters,
+      report,
+      500
+    )) {
+      ledgerPreview.push(entry);
 
-        period: report.period,
-
-        filters: {
-          accountId: filters.accountId || "ALL",
-          accountType: filters.accountType || "ALL",
-          includeInactive: filters.includeInactive,
-        },
-
-        summary: report.summary,
-
-        accounts: report.accounts,
-      },
-      {
-        status: 200,
-        headers: {
-          "Cache-Control": "no-store, max-age=0",
-        },
+      if (ledgerPreview.length >= PREVIEW_LIMIT) {
+        break;
       }
-    );
+    }
+
+    return NextResponse.json({
+      success: true,
+
+      period: report.period,
+      summary: report.summary,
+      accounts: report.accounts,
+
+      ledgerPreview,
+
+      previewLimit: PREVIEW_LIMIT,
+
+      hasMore:
+        report.summary.ledgerRowCount >
+        ledgerPreview.length,
+    });
 
   } catch (error) {
-    console.error("Summary Report API Error:", error);
+    console.error("Reports Summary API Error:", error);
 
     if (error instanceof ReportValidationError) {
       return NextResponse.json(
@@ -54,16 +62,20 @@ export async function GET(request) {
           success: false,
           message: error.message,
         },
-        { status: error.status }
+        {
+          status: error.status,
+        }
       );
     }
 
     return NextResponse.json(
       {
         success: false,
-        message: "Failed to generate financial summary.",
+        message: "Unable to generate financial report.",
       },
-      { status: 500 }
+      {
+        status: 500,
+      }
     );
   }
 }

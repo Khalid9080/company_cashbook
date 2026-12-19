@@ -27,9 +27,9 @@ const mainLinks = [
   { label: "Calendar", href: "/calendar", icon: CalendarDays },
 ];
 
-const upcomingLinks = [
+const managementLinks = [
+  { label: "Reports", href: "/reports", icon: ChartNoAxesCombined },
   { label: "Particulars", icon: Tags },
-  { label: "Reports", icon: ChartNoAxesCombined },
   { label: "Settings", icon: Settings },
 ];
 
@@ -70,7 +70,6 @@ export default function Sidebar({
             <p className="text-sm font-extrabold tracking-[0.12em] text-slate-900">
               XO CASHBOOK
             </p>
-
             <p className="mt-0.5 text-[10px] font-medium tracking-wide text-slate-400">
               FINANCIAL WORKSPACE
             </p>
@@ -144,9 +143,42 @@ export default function Sidebar({
         </div>
 
         <div className="space-y-1">
-          {upcomingLinks.map((item) => {
+          {managementLinks.map((item) => {
             const Icon = item.icon;
 
+            // Functional Reports link
+            if (item.href) {
+              const active = isActive(item.href);
+
+              return (
+                <Link
+                  key={item.label}
+                  href={item.href}
+                  onClick={onClose}
+                  title={collapsed ? item.label : undefined}
+                  aria-current={active ? "page" : undefined}
+                  className={[
+                    "group flex items-center gap-3 rounded-xl px-3 py-3 text-[13px] font-semibold transition-all",
+                    collapsed ? "lg:justify-center lg:px-0" : "",
+                    active
+                      ? "bg-slate-950 text-white shadow-sm"
+                      : "text-slate-500 hover:bg-slate-100 hover:text-slate-900",
+                  ].join(" ")}
+                >
+                  <Icon
+                    size={19}
+                    strokeWidth={active ? 2.3 : 1.9}
+                    className="shrink-0"
+                  />
+
+                  <span className={collapsed ? "lg:hidden" : ""}>
+                    {item.label}
+                  </span>
+                </Link>
+              );
+            }
+
+            // Coming soon links
             return (
               <div
                 key={item.label}
@@ -191,7 +223,7 @@ export default function Sidebar({
           </p>
         </div>
 
-        {/* DESKTOP ONLY COLLAPSE CONTROL */}
+        {/* DESKTOP COLLAPSE CONTROL */}
         <div className="hidden items-center justify-between lg:flex">
           <span
             className={`text-[11px] font-medium text-slate-400 ${

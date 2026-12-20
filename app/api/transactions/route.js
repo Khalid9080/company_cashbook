@@ -23,6 +23,26 @@ function isValidDate(value) {
   );
 }
 
+function isValidAmount(value) {
+  const amount = String(value ?? "").trim();
+
+  return (
+    /^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(amount) &&
+    Number(amount) > 0
+  );
+}
+
+function validateOptionalText(value, field, maxLength) {
+  if (
+    value != null &&
+    (typeof value !== "string" || value.length > maxLength)
+  ) {
+    throw new ApiError(
+      `${field} must not exceed ${maxLength} characters`
+    );
+  }
+}
+
 // GET: Fetch transactions
 export async function GET(request) {
   try {
@@ -83,6 +103,28 @@ export async function GET(request) {
             type: true,
           },
         },
+        brand: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        party: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        expenseParticular: {
+          include: {
+            expenseHead: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+        },
       },
       orderBy: [
         { transactionDate: "desc" },
@@ -96,7 +138,6 @@ export async function GET(request) {
       count: transactions.length,
       data: transactions,
     });
-
   } catch (error) {
     if (error instanceof ApiError) {
       return NextResponse.json(
@@ -114,7 +155,7 @@ export async function GET(request) {
   }
 }
 
-// POST: Create Received or Payment entry
+// POST: Create new Receive or Payment
 export async function POST(request) {
   try {
     let body;
@@ -134,7 +175,9 @@ export async function POST(request) {
       type,
       amount,
       accountId,
-      particularId,
+      brandId,
+      partyId,
+      expenseParticularId,
       narration,
       reference,
     } = body;
@@ -147,72 +190,37 @@ export async function POST(request) {
       throw new ApiError("Please provide a valid transaction date");
     }
 
-    const amountString = String(amount).trim();
-
-    if (
-      !/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(amountString) ||
-      Number(amountString) <= 0
-    ) {
-      throw new ApiError("Amount must be greater than zero with maximum 2 decimal places");
+    if (!isValidAmount(amount)) {
+      throw new ApiError(
+        "Amount must be greater than zero with maximum 2 decimal places"
+      );
     }
 
     if (
       typeof accountId !== "string" ||
-      !accountId.trim() ||
-      typeof particularId !== "string" ||
-      !particularId.trim()
+      !accountId.trim()
     ) {
-      throw new ApiError("Account and Particular are required");
+      throw new ApiError("Paid From Account / Account is required");
     }
 
-    if (
-      narration != null &&
-      (typeof narration !== "string" || narration.length > 500)
-    ) {
-      throw new ApiError("Narration must not exceed 500 characters");
-    }
-
-    if (
-      reference != null &&
-      (typeof reference !== "string" || reference.length > 100)
-    ) {
-      throw new ApiError("Reference must not exceed 100 characters");
-    }
+    validateOptionalText(narration, "Narration", 500);
+    validateOptionalText(reference, "Reference", 100);
 
     const entryDate = new Date(
       `${transactionDate}T00:00:00.000Z`
     );
 
     const transaction = await prisma.$transaction(async (tx) => {
-      const [account, particular] = await Promise.all([
-        tx.account.findUnique({
-          where: { id: accountId },
-        }),
-        tx.particular.findUnique({
-          where: { id: particularId },
-        }),
-      ]);
+      const account = await tx.account.findUnique({
+        where: { id: accountId },
+      });
 
       if (!account) {
         throw new ApiError("Account not found", 404);
       }
 
       if (!account.isActive) {
-        throw new ApiError("This account is inactive");
-      }
-
-      if (!particular) {
-        throw new ApiError("Particular not found", 404);
-      }
-
-      if (!particular.isActive) {
-        throw new ApiError("This particular is inactive");
-      }
-
-      if (particular.type !== type) {
-        throw new ApiError(
-          "Selected Particular does not match transaction type"
-        );
+        throw new ApiError("Selected account is inactive");
       }
 
       if (entryDate < account.openingDate) {
@@ -221,29 +229,93 @@ export async function POST(request) {
         );
       }
 
+      let data;
+
+      if (type === "RECEIVED") {
+        if (
+          typeof brandId !== "string" ||
+          !brandId.trim() ||
+          typeof partyId !== "string" ||
+          !partyId.trim()
+        ) {
+          throw new ApiError("Brand and Party Name are required");
+        }
+
+        const [brand, party] = await Promise.all([
+          tx.brand.findUnique({ where: { id: brandId } }),
+          tx.party.findUnique({ where: { id: partyId } }),
+        ]);
+
+        if (!brand || !brand.isActive) {
+          throw new ApiError("Selected brand is unavailable");
+        }
+
+        if (!party || !party.isActive) {
+          throw new ApiError("Selected party is unavailable");
+        }
+
+        data = {
+          brandId,
+          partyId,
+        };
+      } else {
+        if (
+          typeof expenseParticularId !== "string" ||
+          !expenseParticularId.trim()
+        ) {
+          throw new ApiError("Expense Particular is required");
+        }
+
+        const expenseParticular =
+          await tx.expenseParticular.findUnique({
+            where: { id: expenseParticularId },
+            include: {
+              expenseHead: true,
+            },
+          });
+
+        if (
+          !expenseParticular ||
+          !expenseParticular.isActive
+        ) {
+          throw new ApiError(
+            "Selected expense particular is unavailable"
+          );
+        }
+
+        if (!expenseParticular.expenseHead.isActive) {
+          throw new ApiError(
+            "Selected expense head is inactive"
+          );
+        }
+
+        data = {
+          expenseParticularId,
+        };
+      }
+
       return tx.transaction.create({
         data: {
           transactionDate: entryDate,
           type,
-          amount: amountString,
+          amount: String(amount).trim(),
           accountId,
-          particularId,
+
+          particularId: null,
+
+          ...data,
+
           narration: narration?.trim() || null,
           reference: reference?.trim() || null,
         },
         include: {
-          account: {
-            select: {
-              id: true,
-              name: true,
-              accountType: true,
-            },
-          },
-          particular: {
-            select: {
-              id: true,
-              name: true,
-              type: true,
+          account: true,
+          particular: true,
+          brand: true,
+          party: true,
+          expenseParticular: {
+            include: {
+              expenseHead: true,
             },
           },
         },
@@ -258,7 +330,6 @@ export async function POST(request) {
       },
       { status: 201 }
     );
-
   } catch (error) {
     if (error instanceof ApiError) {
       return NextResponse.json(

@@ -20,31 +20,80 @@ enum TransactionType {
 
 // Main Cash and Bank Accounts
 model Account {
-  id             String      @id @default(cuid())
-  name           String      @unique
-  accountType    AccountType
-  openingBalance Decimal     @default(0) @db.Decimal(14, 2)
-  openingDate    DateTime    @db.Date
+  id                     String      @id @default(cuid())
+  name                   String      @unique
+  accountType            AccountType
+  openingBalance         Decimal     @default(0) @db.Decimal(14, 2)
+  openingDate            DateTime    @db.Date
+  openingBalanceVerified Boolean    @default(false)
+  isActive               Boolean     @default(true)
+  createdAt              DateTime    @default(now())
+  updatedAt              DateTime    @updatedAt
 
-  openingBalanceVerified Boolean @default(false)
-  
+  transactions      Transaction[]
+  transfersSent     Transfer[] @relation("TransferFrom")
+  transfersReceived Transfer[] @relation("TransferTo")
+
+  @@index([accountType, isActive])
+}
+
+// Brand Management
+model Brand {
+  id           String   @id @default(cuid())
+  name         String   @unique
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  transactions Transaction[]
+}
+
+// Receive Party Management
+model Party {
+  id           String   @id @default(cuid())
+  name         String   @unique
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  transactions Transaction[]
+}
+
+// Expense Head Management
+model ExpenseHead {
+  id           String   @id @default(cuid())
+  name         String   @unique
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  particulars  ExpenseParticular[]
+}
+
+// Expense Particular Management
+model ExpenseParticular {
+  id             String      @id @default(cuid())
+  name           String
+  expenseHeadId  String
   isActive       Boolean     @default(true)
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
+  expenseHead    ExpenseHead @relation(fields: [expenseHeadId], references: [id], onDelete: Restrict)
   transactions   Transaction[]
-  transfersSent  Transfer[]  @relation("TransferFrom")
-  transfersReceived Transfer[] @relation("TransferTo")
+
+  @@unique([name, expenseHeadId])
+  @@index([expenseHeadId, isActive])
 }
 
-// Received and Payment Particulars
+// Legacy Particulars - preserved for old transactions
 model Particular {
-  id          String          @id @default(cuid())
-  name        String
-  type        TransactionType
-  isActive    Boolean         @default(true)
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  id           String          @id @default(cuid())
+  name         String
+  type         TransactionType
+  isActive     Boolean         @default(true)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
 
   transactions Transaction[]
 
@@ -52,31 +101,43 @@ model Particular {
   @@index([type, isActive])
 }
 
-// Daily Received and Payment Entries
+// Received and Payment Transactions
 model Transaction {
-  id              String          @id @default(cuid())
-  transactionDate DateTime        @db.Date
-  type            TransactionType
-  amount          Decimal         @db.Decimal(14, 2)
+  id                  String             @id @default(cuid())
+  transactionDate     DateTime           @db.Date
+  type                TransactionType
+  amount              Decimal            @db.Decimal(14, 2)
 
-  accountId       String
-  particularId    String
+  accountId           String
+  particularId        String?
 
-  narration       String?
-  reference       String?
+  // New fields
+  brandId             String?
+  partyId             String?
+  expenseParticularId String?
 
-  account         Account         @relation(fields: [accountId], references: [id], onDelete: Restrict)
-  particular      Particular      @relation(fields: [particularId], references: [id], onDelete: Restrict)
+  narration           String?
+  reference           String?
 
-  createdAt       DateTime        @default(now())
-  updatedAt       DateTime        @updatedAt
+  account             Account            @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  particular          Particular?        @relation(fields: [particularId], references: [id], onDelete: Restrict)
+
+  brand               Brand?             @relation(fields: [brandId], references: [id], onDelete: Restrict)
+  party               Party?             @relation(fields: [partyId], references: [id], onDelete: Restrict)
+  expenseParticular   ExpenseParticular? @relation(fields: [expenseParticularId], references: [id], onDelete: Restrict)
+
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
 
   @@index([transactionDate, type])
   @@index([accountId, transactionDate])
   @@index([particularId, transactionDate])
+  @@index([brandId, transactionDate])
+  @@index([partyId, transactionDate])
+  @@index([expenseParticularId, transactionDate])
 }
 
-// One record handles both sides of a transfer
+// Account Transfers
 model Transfer {
   id             String   @id @default(cuid())
   transferDate   DateTime @db.Date

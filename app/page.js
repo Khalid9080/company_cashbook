@@ -35,11 +35,10 @@ function money(value) {
 
   const whole = BigInt(match[2]).toLocaleString("en-BD");
 
-  return `${match[1]}৳${whole}.${(
+  return `${match[1]}\u09F3${whole}.${(
     match[3] || ""
   ).padEnd(2, "0")}`;
 }
-
 function num(value) {
   const number = Number(value);
 
@@ -47,7 +46,7 @@ function num(value) {
 }
 
 function dateLabel(value) {
-  if (!value) return "—";
+  if (!value) return "â€”";
 
   const [year, month, day] = value.split("-");
 
@@ -386,7 +385,7 @@ function DayActivity({ data }) {
                     {item.type === "TRANSFER" ? (
                       <span className="whitespace-nowrap rounded-md bg-blue-50 px-2 py-1 text-[10px] font-bold text-blue-600">
                         {typeLabel(item.fromAccountType)}
-                        {" → "}
+                        {" â†’ "}
                         {typeLabel(item.toAccountType)}
                       </span>
                     ) : (
@@ -403,7 +402,7 @@ function DayActivity({ data }) {
                   </td>
 
                   <td className="max-w-[220px] break-words px-4 py-3.5 text-xs text-slate-500">
-                    {item.narration || "—"}
+                    {item.narration || "â€”"}
 
                     {item.reference && (
                       <p className="mt-1 text-[10px] text-slate-400">
@@ -884,7 +883,7 @@ function CollectionPerformance({ data }) {
                             : "bg-slate-100 text-slate-500"
                       }`}
                     >
-                      {isZeroList ? "—" : index + 1}
+                      {isZeroList ? "â€”" : index + 1}
                     </span>
 
                     <div className="min-w-0">
@@ -927,11 +926,265 @@ function CollectionPerformance({ data }) {
         </span>
 
         <span>
-          {data?.totalParticulars ?? "—"} total active particulars
+          {data?.totalParticulars ?? "â€”"} total active particulars
         </span>
       </div>
 
     </div>
+  );
+}
+
+
+// ======================================================
+// BRAND COLLECTION
+// ======================================================
+
+function BrandCollection({ data, title = "Brand Collection", subtitle }) {
+  const brands = [...(data?.brands || [])].sort((a, b) => {
+    const order = { xo: 0, kieslect: 1 };
+    return (
+      (order[String(a.brandName || "").toLowerCase()] ?? 2) -
+        (order[String(b.brandName || "").toLowerCase()] ?? 2) ||
+      String(a.brandName || "").localeCompare(String(b.brandName || ""))
+    );
+  });
+
+  function brandStyle(name) {
+    const key = String(name || "").toLowerCase();
+
+    if (key === "xo") {
+      return {
+        badge: "bg-rose-100 text-rose-700 border-rose-200",
+        amount: "text-rose-700",
+        dot: "bg-rose-500",
+      };
+    }
+
+    if (key === "kieslect") {
+      return {
+        badge: "bg-blue-950 text-white border-blue-900",
+        amount: "text-blue-900",
+        dot: "bg-blue-900",
+      };
+    }
+
+    return {
+      badge: "bg-slate-100 text-slate-700 border-slate-200",
+      amount: "text-slate-800",
+      dot: "bg-slate-500",
+    };
+  }
+
+  return (
+    <Panel title={title} subtitle={subtitle}>
+      <div className="space-y-3 p-4">
+        {brands.length === 0 ? (
+          <Empty message="No brand collection recorded for this period." />
+        ) : (
+          brands.map((brand) => {
+            const style = brandStyle(brand.brandName);
+
+            return (
+              <div
+                key={brand.brandId || brand.brandName}
+                className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 bg-white px-3 py-3"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${style.dot}`} />
+                  <div className="min-w-0">
+                    <span className={`inline-flex rounded-md border px-2 py-1 text-[10px] font-extrabold tracking-wide ${style.badge}`}>
+                      {brand.brandName}
+                    </span>
+                    <p className="mt-1 text-[10px] text-slate-400">
+                      {brand.transactionCount || 0} received entries
+                    </p>
+                  </div>
+                </div>
+
+                <strong className={`shrink-0 text-sm font-extrabold tabular-nums ${style.amount}`}>
+                  {money(brand.totalReceived)}
+                </strong>
+              </div>
+            );
+          })
+        )}
+
+        <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-xs font-bold text-slate-700">
+              Combined Collection
+            </span>
+            <strong className="text-base font-extrabold text-slate-900 tabular-nums">
+              {money(data?.combinedTotal ?? "0.00")}
+            </strong>
+          </div>
+          <p className="mt-1 text-[10px] text-slate-500">
+            {data?.totalTransactions ?? 0} received transactions
+          </p>
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+// ======================================================
+// EXPENSE HEAD ANALYSIS
+// ======================================================
+
+function ExpenseHeadAnalysis({ data }) {
+  const heads = data?.heads || [];
+  const total = data?.totalPayment ?? "0.00";
+
+  return (
+    <Panel
+      title="Expense Head Analysis"
+      subtitle="Payments grouped by expense head"
+    >
+      <div className="space-y-3 p-4">
+        <div className="flex items-center justify-between rounded-xl bg-rose-50 px-3 py-3">
+          <span className="text-xs font-semibold text-rose-700">
+            Total Payment
+          </span>
+          <strong className="text-sm font-extrabold text-rose-700">
+            {money(total)}
+          </strong>
+        </div>
+
+        {heads.length === 0 ? (
+          <Empty message="No expense head payments recorded." />
+        ) : (
+          <div className="max-h-[300px] space-y-3 overflow-y-auto pr-1">
+            {heads.map((head) => {
+              const percentage =
+                num(total) > 0
+                  ? (num(head.totalPayment) / num(total)) * 100
+                  : 0;
+
+              return (
+                <div key={head.expenseHeadId || head.expenseHeadName}>
+                  <div className="mb-1.5 flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-words text-xs font-semibold text-slate-700">
+                        {head.expenseHeadName}
+                      </p>
+                      <p className="mt-0.5 text-[10px] text-slate-400">
+                        {head.transactionCount || 0} payment entries
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-xs font-bold text-rose-700">
+                        {money(head.totalPayment)}
+                      </p>
+                      <p className="mt-0.5 text-[10px] text-slate-400">
+                        {percentage.toFixed(1)}%
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-rose-400"
+                      style={{ width: `${Math.min(100, percentage)}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <p className="text-[10px] text-slate-400">
+          {data?.totalExpenseHeads ?? heads.length} expense heads with payments
+        </p>
+      </div>
+    </Panel>
+  );
+}
+
+// ======================================================
+// ACCOUNT BALANCES
+// ======================================================
+
+function AccountBalances({ accounts = [] }) {
+  const cashAccounts = accounts.filter((item) => item.accountType === "CASH");
+  const bankAccounts = accounts.filter((item) => item.accountType === "BANK");
+
+  function AccountRow({ account }) {
+    const positive = num(account.closingBalance) >= 0;
+
+    return (
+      <div className="flex items-center justify-between gap-3 border-b border-slate-100 py-3 last:border-b-0">
+        <div className="min-w-0">
+          <p className="break-words text-xs font-semibold text-slate-700">
+            {account.name}
+          </p>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[9px] font-bold text-slate-500">
+              {typeLabel(account.accountType)}
+            </span>
+            <span className={`rounded-md px-1.5 py-0.5 text-[9px] font-bold ${
+              account.verificationStatus === "VERIFIED"
+                ? "bg-emerald-50 text-emerald-700"
+                : "bg-amber-50 text-amber-700"
+            }`}>
+              {account.verificationStatus || "UNVERIFIED"}
+            </span>
+          </div>
+        </div>
+
+        <strong className={`shrink-0 text-xs font-extrabold tabular-nums ${
+          positive ? "text-slate-800" : "text-rose-600"
+        }`}>
+          {money(account.closingBalance)}
+        </strong>
+      </div>
+    );
+  }
+
+  return (
+    <Panel
+      title="Account-wise Closing Balance"
+      subtitle="Active accounts · as of selected date"
+      action={
+        <Link href="/accounts" className="text-[11px] font-semibold text-indigo-600 hover:underline">
+          View accounts
+        </Link>
+      }
+    >
+      <div className="space-y-4 p-4">
+        {accounts.length === 0 ? (
+          <Empty message="No active account balances available." />
+        ) : (
+          <>
+            <div>
+              <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wide text-emerald-700">
+                Cash Accounts ({cashAccounts.length})
+              </p>
+              {cashAccounts.length ? (
+                cashAccounts.map((account) => (
+                  <AccountRow key={account.id} account={account} />
+                ))
+              ) : (
+                <p className="py-2 text-xs text-slate-400">No active cash accounts.</p>
+              )}
+            </div>
+
+            <div>
+              <p className="mb-1 text-[10px] font-extrabold uppercase tracking-wide text-blue-700">
+                Bank Accounts ({bankAccounts.length})
+              </p>
+              {bankAccounts.length ? (
+                bankAccounts.map((account) => (
+                  <AccountRow key={account.id} account={account} />
+                ))
+              ) : (
+                <p className="py-2 text-xs text-slate-400">No active bank accounts.</p>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </Panel>
   );
 }
 
@@ -1108,7 +1361,7 @@ export default function Home() {
             </p>
 
             <p className="mt-2 text-[11px] text-blue-200">
-              Active Cash & Bank Accounts · As of{" "}
+              Active Cash & Bank Accounts Â· As of{" "}
               {dateLabel(balance?.asOf)}
             </p>
           </div>
@@ -1120,7 +1373,7 @@ export default function Home() {
               </p>
 
               <p className="mt-1 text-2xl font-bold">
-                {balance?.activeAccountCount ?? "—"}
+                {balance?.activeAccountCount ?? "â€”"}
               </p>
             </div>
 
@@ -1199,6 +1452,11 @@ export default function Home() {
             />
           </section>
 
+          <BrandCollection
+            data={day?.brandCollection}
+            title={`${dayTitle} Brand Collection`}
+            subtitle={`${dateLabel(data.selectedDate)} · Received transactions only`}
+          />
           {balance?.unverifiedActiveAccounts > 0 && (
             <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-700">
               <AlertCircle size={16} className="shrink-0" />
@@ -1289,6 +1547,19 @@ export default function Home() {
               ))}
             </div>
 
+            {/* BRAND, EXPENSE HEAD AND ACCOUNT ANALYSIS */}
+
+            <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-3">
+              <BrandCollection
+                data={data.brandCollection}
+                title="Monthly Brand Collection"
+                subtitle={`${monthLabel(data.month)} · Received transactions only`}
+              />
+
+              <ExpenseHeadAnalysis data={data.expenseHeadAnalysis} />
+
+              <AccountBalances accounts={data.accountBalances || []} />
+            </div>
             {/* TWO INDEPENDENT COLUMNS */}
 
             <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">

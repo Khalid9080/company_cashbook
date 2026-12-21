@@ -1,40 +1,44 @@
+
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowDownLeft,
-  ArrowDownToLine,
-  ArrowUpFromLine,
   ArrowUpRight,
   CheckCircle2,
   CircleAlert,
-  ListFilter,
   Pencil,
   Plus,
-  ReceiptText,
   RefreshCw,
   Search,
   Trash2,
   Wallet,
   X,
+  ReceiptText,
 } from "lucide-react";
-import DatePicker from "@/components/ui/DatePicker";
+
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import DatePicker from "@/components/ui/DatePicker";
 
 const today = () => {
   const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  return [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, "0"),
+    String(d.getDate()).padStart(2, "0"),
+  ].join("-");
 };
 
-const initialForm = {
-  transactionDate: "",
-  amount: "",
+const emptyForm = {
+  transactionDate: today(),
+  brandId: "",
   accountId: "",
+  partyId: "",
+  expenseHeadId: "",
+  expenseParticularId: "",
   particularId: "",
+  amount: "",
   narration: "",
   reference: "",
 };
@@ -57,14 +61,65 @@ function formatDate(value) {
   }).format(new Date(value));
 }
 
+async function apiRequest(url, options = {}) {
+  const response = await fetch(url, {
+    cache: "no-store",
+    ...options,
+    headers: {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...options.headers,
+    },
+  });
+
+  const result = await response.json();
+
+  if (!response.ok || !result.success) {
+    throw new Error(result.message || "Something went wrong.");
+  }
+
+  return result;
+}
+
+function Field({ label, required, children }) {
+  return (
+    <div className="space-y-1.5">
+      <label className="block text-xs font-semibold text-slate-700">
+        {label} {required && <span className="text-rose-500">*</span>}
+      </label>
+      {children}
+    </div>
+  );
+}
+
+function getExpenseHeadId(item) {
+  return item?.expenseHeadId || item?.expenseHead?.id || "";
+}
+
+function SelectField({ value, onChange, children, disabled = false }) {
+  return (
+    <select
+      value={value}
+      onChange={onChange}
+      disabled={disabled}
+      className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none transition focus:border-indigo-400 focus:ring-4 focus:ring-indigo-50 disabled:bg-slate-100 disabled:text-slate-400"
+    >
+      {children}
+    </select>
+  );
+}
+
 export default function TransactionsPage() {
   const [type, setType] = useState("RECEIVED");
 
   const [accounts, setAccounts] = useState([]);
-  const [particulars, setParticulars] = useState([]);
+  const [brands, setBrands] = useState([]);
+  const [parties, setParties] = useState([]);
+  const [expenseHeads, setExpenseHeads] = useState([]);
+  const [expenseParticulars, setExpenseParticulars] = useState([]);
+  const [legacyParticulars, setLegacyParticulars] = useState([]);
   const [transactions, setTransactions] = useState([]);
 
-  const [form, setForm] = useState(initialForm);
+  const [form, setForm] = useState(emptyForm);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -73,20 +128,60 @@ export default function TransactionsPage() {
 
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [search, setSearch] = useState("");
 
-  // Date filters
+  const [search, setSearch] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [appliedFrom, setAppliedFrom] = useState("");
   const [appliedTo, setAppliedTo] = useState("");
 
-  // Edit and Delete modal states
   const [editingTransaction, setEditingTransaction] = useState(null);
   const [deletingTransaction, setDeletingTransaction] = useState(null);
-  const [editForm, setEditForm] = useState(initialForm);
+  const [editForm, setEditForm] = useState(emptyForm);
 
-  // Load accounts, particulars and transactions
+  const isReceived = type === "RECEIVED";
+
+  const selectedAccount = accounts.find(
+    (item) => item.id === form.accountId
+  );
+
+  // FILTER PARTICULARS FOR NEW PAYMENT
+  const filteredExpenseParticulars = useMemo(
+    () =>
+      expenseParticulars.filter(
+        (item) =>
+          item.isActive &&
+          item.expenseHeadId === form.expenseHeadId
+      ),
+    [expenseParticulars, form.expenseHeadId]
+  );
+
+  // FILTER PARTICULARS FOR EDIT PAYMENT
+  const editExpenseParticulars = useMemo(() => {
+    const selectedHeadId = editForm.expenseHeadId;
+
+    if (!selectedHeadId || editingTransaction?.type !== "PAYMENT") {
+      return [];
+    }
+
+    return expenseParticulars.filter((item) => {
+      const belongsToSelectedHead =
+        getExpenseHeadId(item) === selectedHeadId;
+
+      const isAvailable =
+        item.isActive !== false ||
+        item.id === editForm.expenseParticularId;
+
+      return belongsToSelectedHead && isAvailable;
+    });
+  }, [
+    expenseParticulars,
+    editingTransaction,
+    editForm.expenseHeadId,
+    editForm.expenseParticularId,
+  ]);
+
+  // LOAD DATA
   const loadData = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -97,59 +192,49 @@ export default function TransactionsPage() {
       if (appliedFrom) params.set("from", appliedFrom);
       if (appliedTo) params.set("to", appliedTo);
 
-      const [accountRes, particularRes, transactionRes] =
-        await Promise.all([
-          fetch("/api/accounts", { cache: "no-store" }),
-          fetch(`/api/particulars?type=${type}`, {
-            cache: "no-store",
-          }),
-          fetch(`/api/transactions?${params.toString()}`, {
-            cache: "no-store",
-          }),
-        ]);
+      const [
+        accountData,
+        brandData,
+        partyData,
+        headData,
+        expenseData,
+        legacyData,
+        transactionData,
+      ] = await Promise.all([
+        apiRequest("/api/accounts"),
+        apiRequest("/api/brands"),
+        apiRequest("/api/parties"),
+        apiRequest("/api/expense-heads"),
+        apiRequest("/api/expense-particulars"),
+        apiRequest(`/api/particulars?type=${type}`),
+        apiRequest(`/api/transactions?${params.toString()}`),
+      ]);
 
-      const [accountData, particularData, transactionData] =
-        await Promise.all([
-          accountRes.json(),
-          particularRes.json(),
-          transactionRes.json(),
-        ]);
-
-      if (!accountRes.ok || !accountData.success) {
-        throw new Error("Unable to load accounts");
-      }
-
-      if (!particularRes.ok || !particularData.success) {
-        throw new Error("Unable to load particulars");
-      }
-
-      if (!transactionRes.ok || !transactionData.success) {
-        throw new Error("Unable to load transactions");
-      }
-
-      const activeAccounts = accountData.data.filter(
-        (a) => a.isActive
+      const activeAccounts = (accountData.data || []).filter(
+        (item) => item.isActive
       );
 
       setAccounts(activeAccounts);
-      setParticulars(particularData.data);
-      setTransactions(transactionData.data);
+      setBrands((brandData.data || []).filter((item) => item.isActive));
+      setParties((partyData.data || []).filter((item) => item.isActive));
+
+      setExpenseHeads(
+        (headData.data || []).filter((item) => item.isActive)
+      );
+
+      setExpenseParticulars(expenseData.data || []);
+      setLegacyParticulars(legacyData.data || []);
+      setTransactions(transactionData.data || []);
 
       setForm((prev) => ({
         ...prev,
         transactionDate: prev.transactionDate || today(),
         accountId: activeAccounts.some(
-          (a) => a.id === prev.accountId
+          (item) => item.id === prev.accountId
         )
           ? prev.accountId
           : activeAccounts[0]?.id || "",
-        particularId: particularData.data.some(
-          (p) => p.id === prev.particularId
-        )
-          ? prev.particularId
-          : particularData.data[0]?.id || "",
       }));
-
     } catch (err) {
       setError(err.message);
     } finally {
@@ -161,76 +246,44 @@ export default function TransactionsPage() {
     loadData();
   }, [loadData]);
 
-  // Selected account
-  const selectedAccount = accounts.find(
-    (a) => a.id === form.accountId
-  );
-
-  // Include the existing account if it has been deactivated
-  const editAccountOptions = useMemo(() => {
-    if (
-      editingTransaction?.account &&
-      !accounts.some((a) => a.id === editingTransaction.accountId)
-    ) {
-      return [
-        {
-          ...editingTransaction.account,
-          isActive: false,
-        },
-        ...accounts,
-      ];
-    }
-
-    return accounts;
-  }, [accounts, editingTransaction]);
-
-  // Include the existing particular if it has been deactivated
-  const editParticularOptions = useMemo(() => {
-    if (
-      editingTransaction?.particular &&
-      !particulars.some(
-        (p) => p.id === editingTransaction.particularId
-      )
-    ) {
-      return [
-        {
-          ...editingTransaction.particular,
-          isActive: false,
-        },
-        ...particulars,
-      ];
-    }
-
-    return particulars;
-  }, [particulars, editingTransaction]);
-
-  // Change transaction type
+  // CHANGE TRANSACTION TYPE
   function changeType(nextType) {
     setType(nextType);
+
+    setForm({
+      ...emptyForm,
+      transactionDate: today(),
+    });
+
     setSearch("");
-    setSuccess("");
     setError("");
+    setSuccess("");
     setEditingTransaction(null);
     setDeletingTransaction(null);
-
-    setForm((prev) => ({
-      ...prev,
-      particularId: "",
-      amount: "",
-      narration: "",
-      reference: "",
-    }));
   }
 
-  // Create transaction
+  // UPDATE FORM
+  function updateForm(field, value) {
+    setForm((prev) => {
+      const next = { ...prev, [field]: value };
+
+      if (field === "expenseHeadId") {
+        next.expenseParticularId = "";
+      }
+
+      return next;
+    });
+  }
+
+  // CREATE TRANSACTION
   async function handleSubmit(e) {
     e.preventDefault();
 
     setError("");
     setSuccess("");
 
-    if (!form.accountId || !form.particularId) {
-      setError("Please select an account and particular.");
+    if (!form.transactionDate || !form.accountId || !form.amount) {
+      setError("Please complete all required fields.");
       return;
     }
 
@@ -238,37 +291,61 @@ export default function TransactionsPage() {
       !/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(form.amount) ||
       Number(form.amount) <= 0
     ) {
-      setError("Please enter a valid amount.");
+      setError("Enter a valid amount.");
       return;
     }
 
-    if (!form.transactionDate) {
-      setError("Please select transaction date.");
+    if (isReceived && (!form.brandId || !form.partyId)) {
+      setError("Please select Brand and Party Name.");
+      return;
+    }
+
+    if (
+      !isReceived &&
+      (!form.expenseHeadId || !form.expenseParticularId)
+    ) {
+      setError("Please select an Expense Head and Expense Particular.");
       return;
     }
 
     setSaving(true);
 
     try {
-      const response = await fetch("/api/transactions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          ...form,
-          type,
-        }),
-      });
+      const payload = {
+        transactionDate: form.transactionDate,
+        type,
+        amount: form.amount,
+        accountId: form.accountId,
+        narration: form.narration.trim() || null,
+        reference: form.reference.trim() || null,
+      };
 
-      const result = await response.json();
+      if (isReceived) {
+        payload.brandId = form.brandId;
+        payload.partyId = form.partyId;
+      } else {
+        const selectedParticular = expenseParticulars.find(
+          (item) => item.id === form.expenseParticularId
+        );
 
-      if (!response.ok || !result.success) {
-        throw new Error(result.message || "Transaction failed");
+        if (
+          !selectedParticular ||
+          getExpenseHeadId(selectedParticular) !== form.expenseHeadId
+        ) {
+          setError("Selected Expense Particular does not match Expense Head.");
+          return;
+        }
+
+        payload.expenseParticularId = form.expenseParticularId;
       }
 
+      await apiRequest("/api/transactions", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+
       setSuccess(
-        type === "RECEIVED"
+        isReceived
           ? "Money received successfully!"
           : "Payment recorded successfully!"
       );
@@ -281,7 +358,6 @@ export default function TransactionsPage() {
       }));
 
       await loadData();
-
     } catch (err) {
       setError(err.message);
     } finally {
@@ -289,32 +365,103 @@ export default function TransactionsPage() {
     }
   }
 
-  // Open Edit Modal
+  // DISPLAY TRANSACTION NAME
+  function transactionName(item) {
+    if (item.type === "RECEIVED") {
+      return item.party?.name || item.particular?.name || "—";
+    }
+
+    return (
+      item.expenseParticular?.name ||
+      item.particular?.name ||
+      "—"
+    );
+  }
+
+  // DISPLAY TRANSACTION CATEGORY
+  function transactionCategory(item) {
+    if (item.type === "RECEIVED") {
+      return item.brand?.name || "Legacy transaction";
+    }
+
+    return (
+      item.expenseParticular?.expenseHead?.name ||
+      "Legacy transaction"
+    );
+  }
+
+  // BRAND BADGES
+  function renderTransactionCategory(item) {
+    const category = transactionCategory(item);
+
+    if (item.type === "RECEIVED" && item.brand?.name) {
+      const brandName = item.brand.name.trim().toLowerCase();
+
+      const badgeClass =
+        brandName === "xo"
+          ? "border-rose-200 bg-rose-50 text-rose-700"
+          : brandName === "kieslect"
+            ? "border-blue-200 bg-blue-50 text-blue-900"
+            : "border-slate-200 bg-slate-50 text-slate-600";
+
+      return (
+        <span
+          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider ${badgeClass}`}
+        >
+          {item.brand.name}
+        </span>
+      );
+    }
+
+    return (
+      <span className="text-[10px] text-slate-400">
+        {category}
+      </span>
+    );
+  }
+
+  // OPEN EDIT
   function openEdit(item) {
     setError("");
     setSuccess("");
 
-    setEditingTransaction(item);
+    const isLegacy =
+      !item.brandId &&
+      !item.partyId &&
+      !item.expenseParticularId;
+
+    setEditingTransaction({
+      ...item,
+      isLegacy,
+    });
+
+    const headId = getExpenseHeadId(item.expenseParticular);
 
     setEditForm({
       transactionDate: item.transactionDate.slice(0, 10),
       amount: String(item.amount),
       accountId: item.accountId,
-      particularId: item.particularId,
+      brandId: item.brandId || "",
+      partyId: item.partyId || "",
+      expenseHeadId: headId,
+      expenseParticularId: item.expenseParticularId || "",
+      particularId: item.particularId || "",
       narration: item.narration || "",
       reference: item.reference || "",
     });
   }
 
-  // Save edited transaction
+  // UPDATE TRANSACTION
   async function handleEditSubmit(e) {
     e.preventDefault();
+
+    if (!editingTransaction) return;
 
     setError("");
     setSuccess("");
 
-    if (!editForm.accountId || !editForm.particularId) {
-      setError("Please select account and particular.");
+    if (!editForm.accountId || !editForm.amount) {
+      setError("Account and Amount are required.");
       return;
     }
 
@@ -322,39 +469,70 @@ export default function TransactionsPage() {
       !/^(?:0|[1-9]\d{0,11})(?:\.\d{1,2})?$/.test(editForm.amount) ||
       Number(editForm.amount) <= 0
     ) {
-      setError("Please enter a valid amount.");
+      setError("Enter a valid amount.");
       return;
+    }
+
+    const item = editingTransaction;
+
+    const payload = {
+      transactionDate: editForm.transactionDate,
+      amount: editForm.amount,
+      accountId: editForm.accountId,
+      narration: editForm.narration.trim() || null,
+      reference: editForm.reference.trim() || null,
+    };
+
+    if (item.isLegacy) {
+      if (!editForm.particularId) {
+        setError("Select the original Particular.");
+        return;
+      }
+
+      payload.particularId = editForm.particularId;
+    } else if (item.type === "RECEIVED") {
+      if (!editForm.brandId || !editForm.partyId) {
+        setError("Brand and Party Name are required.");
+        return;
+      }
+
+      payload.brandId = editForm.brandId;
+      payload.partyId = editForm.partyId;
+    } else {
+      if (!editForm.expenseHeadId || !editForm.expenseParticularId) {
+        setError("Expense Head and Expense Particular are required.");
+        return;
+      }
+
+      const selectedExpenseParticular = expenseParticulars.find(
+        (particular) => particular.id === editForm.expenseParticularId
+      );
+
+      if (
+        !selectedExpenseParticular ||
+        getExpenseHeadId(selectedExpenseParticular) !== editForm.expenseHeadId
+      ) {
+        setError(
+          "Selected Expense Particular does not belong to the selected Expense Head."
+        );
+        return;
+      }
+
+      payload.expenseParticularId = editForm.expenseParticularId;
     }
 
     setUpdating(true);
 
     try {
-      const response = await fetch(
-        `/api/transactions/${editingTransaction.id}`,
-        {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            ...editForm,
-            narration: editForm.narration || null,
-            reference: editForm.reference || null,
-          }),
-        }
-      );
-
-      const result = await response.json();
-
-      if (!response.ok || !result.success) {
-        throw new Error(result.message || "Update failed");
-      }
+      await apiRequest(`/api/transactions/${item.id}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
 
       setEditingTransaction(null);
       setSuccess("Transaction updated successfully.");
 
       await loadData();
-
     } catch (err) {
       setError(err.message);
     } finally {
@@ -362,7 +540,7 @@ export default function TransactionsPage() {
     }
   }
 
-  // Delete transaction
+  // DELETE TRANSACTION
   async function handleDelete() {
     if (!deletingTransaction) return;
 
@@ -371,22 +549,15 @@ export default function TransactionsPage() {
     setSuccess("");
 
     try {
-      const response = await fetch(
+      await apiRequest(
         `/api/transactions/${deletingTransaction.id}`,
         { method: "DELETE" }
       );
-
-      const result = await response.json();
-
-      if (!response.ok || !result.success) {
-        throw new Error(result.message || "Delete failed");
-      }
 
       setDeletingTransaction(null);
       setSuccess("Transaction deleted successfully.");
 
       await loadData();
-
     } catch (err) {
       setError(err.message);
     } finally {
@@ -394,834 +565,901 @@ export default function TransactionsPage() {
     }
   }
 
-  // Apply date filters
+  // DATE FILTER
   function applyDateFilter() {
-    setError("");
-    setSuccess("");
-
     if (dateFrom && dateTo && dateFrom > dateTo) {
       setError("Start date cannot be after end date.");
       return;
     }
 
+    setError("");
     setAppliedFrom(dateFrom);
     setAppliedTo(dateTo);
   }
 
-  // Clear date filters
   function clearDateFilter() {
     setDateFrom("");
     setDateTo("");
     setAppliedFrom("");
     setAppliedTo("");
-    setError("");
   }
 
-  // Search transactions
+  // SEARCH
   const filteredTransactions = useMemo(() => {
     const query = search.toLowerCase().trim();
 
-    return transactions.filter((item) =>
-      [
-        item.particular?.name,
+    if (!query) return transactions;
+
+    return transactions.filter((item) => {
+      const values = [
         item.account?.name,
+        item.brand?.name,
+        item.party?.name,
+        item.particular?.name,
+        item.expenseParticular?.name,
+        item.expenseParticular?.expenseHead?.name,
         item.narration,
         item.reference,
-      ]
+      ];
+
+      return values
         .filter(Boolean)
-        .some((value) => value.toLowerCase().includes(query))
-    );
+        .some((value) => String(value).toLowerCase().includes(query));
+    });
   }, [transactions, search]);
 
-  const selectedTotal = transactions.reduce(
+  const totalAmount = transactions.reduce(
     (sum, item) => sum + Number(item.amount),
     0
   );
 
-  const isReceived = type === "RECEIVED";
-  const accentText = isReceived ? "text-emerald-700" : "text-rose-700";
-  const accentBg = isReceived ? "bg-emerald-50" : "bg-rose-50";
-  const accentBorder = isReceived ? "border-emerald-100" : "border-rose-100";
+  const accent = isReceived
+    ? "text-emerald-700"
+    : "text-rose-700";
 
   return (
-    <main className="min-h-full bg-transparent px-0 py-0 text-slate-900">
-      <div className="mx-auto max-w-[1600px] space-y-6">
+    <main className="min-h-full space-y-6 text-slate-900">
 
-        {/* PAGE HEADER */}
-        <section className="relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-7">
-          <div className="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-indigo-50 blur-3xl" />
-          <div className="pointer-events-none absolute -bottom-28 right-1/3 h-48 w-48 rounded-full bg-sky-50 blur-3xl" />
-
-          <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-            <div className="min-w-0">
-              <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-indigo-100 bg-indigo-50 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-indigo-700">
-                <Wallet size={13} />
-                Financial operations
-              </div>
-
-              <h1 className="text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
-                Transactions
-              </h1>
-
-              <p className="mt-2 max-w-xl text-sm leading-6 text-slate-500">
-                Record money received and payments, then review and manage your cash flow.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 sm:flex sm:min-w-[320px]">
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/80 px-4 py-3.5">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                  Active accounts
-                </p>
-                <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">
-                  {accounts.length}
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/80 px-4 py-3.5">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                  Entries loaded
-                </p>
-                <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">
-                  {transactions.length}
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* ALERTS */}
-        {error && (
-          <div
-            role="alert"
-            className="flex items-start justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3.5 text-sm text-rose-800"
-          >
-            <div className="flex items-start gap-2.5">
-              <CircleAlert size={18} className="mt-0.5 shrink-0" />
-              <span>{error}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setError("")}
-              className="rounded-lg p-1 text-rose-500 transition hover:bg-rose-100"
-              aria-label="Dismiss error"
-            >
-              <X size={16} />
-            </button>
-          </div>
-        )}
-
-        {success && (
-          <div
-            role="status"
-            className="flex items-center gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3.5 text-sm font-medium text-emerald-800"
-          >
-            <CheckCircle2 size={18} className="shrink-0" />
-            {success}
-          </div>
-        )}
-
-        {/* TRANSACTION TYPE SELECTOR */}
-        <section className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {/* HEADER */}
+      <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
           <div>
-            <h2 className="text-sm font-bold text-slate-900">Choose transaction type</h2>
-            <p className="mt-1 text-xs text-slate-500">
-              Select whether money is coming in or going out.
+            <div className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-indigo-600">
+              <Wallet size={15} />
+              Financial Operations
+            </div>
+
+            <h1 className="text-3xl font-bold tracking-tight">
+              Transactions
+            </h1>
+
+            <p className="mt-2 text-sm text-slate-500">
+              Manage received money and business expenses.
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm sm:min-w-[360px]">
-            <button
-              type="button"
-              onClick={() => changeType("RECEIVED")}
-              aria-pressed={isReceived}
-              className={`flex min-h-14 items-center justify-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition-all ${
-                isReceived
-                  ? "bg-emerald-600 text-white shadow-md shadow-emerald-900/10"
-                  : "text-slate-600 hover:bg-slate-50"
-              }`}
-            >
-              <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${
-                isReceived ? "bg-white/15" : "bg-emerald-50 text-emerald-700"
-              }`}>
-                <ArrowDownLeft size={19} />
-              </span>
-              <span>
-                <span className="block text-sm font-bold">Received</span>
-                <span className={`block text-[10px] ${
-                  isReceived ? "text-emerald-50" : "text-slate-400"
-                }`}>Money in</span>
-              </span>
-            </button>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-2xl border bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">Active Accounts</p>
+              <p className="mt-1 text-2xl font-bold">
+                {accounts.length}
+              </p>
+            </div>
 
-            <button
-              type="button"
-              onClick={() => changeType("PAYMENT")}
-              aria-pressed={!isReceived}
-              className={`flex min-h-14 items-center justify-center gap-2.5 rounded-xl px-3 py-2.5 text-left transition-all ${
-                !isReceived
-                  ? "bg-rose-600 text-white shadow-md shadow-rose-900/10"
-                  : "text-slate-600 hover:bg-slate-50"
-              }`}
-            >
-              <span className={`flex h-9 w-9 items-center justify-center rounded-xl ${
-                !isReceived ? "bg-white/15" : "bg-rose-50 text-rose-700"
-              }`}>
-                <ArrowUpRight size={19} />
-              </span>
-              <span>
-                <span className="block text-sm font-bold">Payment</span>
-                <span className={`block text-[10px] ${
-                  !isReceived ? "text-rose-50" : "text-slate-400"
-                }`}>Money out</span>
-              </span>
-            </button>
+            <div className="rounded-2xl border bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">Loaded Entries</p>
+              <p className="mt-1 text-2xl font-bold">
+                {transactions.length}
+              </p>
+            </div>
           </div>
-        </section>
+        </div>
+      </section>
 
-        {/* SUMMARY CARDS */}
-        <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-            <div className="flex items-start justify-between gap-3">
+      {/* ALERTS */}
+      {error && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">
+          <span className="flex items-center gap-2">
+            <CircleAlert size={18} />
+            {error}
+          </span>
+
+          <button onClick={() => setError("")} aria-label="Close">
+            <X size={17} />
+          </button>
+        </div>
+      )}
+
+      {success && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+          <CheckCircle2 size={18} />
+          {success}
+        </div>
+      )}
+
+      {/* TYPE SELECTOR */}
+      <section className="grid grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={() => changeType("RECEIVED")}
+          className={`flex items-center justify-center gap-3 rounded-2xl border p-4 font-bold transition ${
+            isReceived
+              ? "border-emerald-600 bg-emerald-600 text-white shadow-md"
+              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <ArrowDownLeft size={21} />
+          <span>Received</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => changeType("PAYMENT")}
+          className={`flex items-center justify-center gap-3 rounded-2xl border p-4 font-bold transition ${
+            !isReceived
+              ? "border-rose-600 bg-rose-600 text-white shadow-md"
+              : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+          }`}
+        >
+          <ArrowUpRight size={21} />
+          <span>Payment</span>
+        </button>
+      </section>
+
+      {/* SUMMARY */}
+      <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="rounded-2xl border bg-white p-5 shadow-sm">
+          <p className="text-xs font-medium text-slate-500">Total Entries</p>
+          <p className="mt-2 text-2xl font-bold">{transactions.length}</p>
+        </div>
+
+        <div className="rounded-2xl border bg-white p-5 shadow-sm">
+          <p className="text-xs font-medium text-slate-500">
+            {isReceived ? "Total Received" : "Total Payments"}
+          </p>
+
+          <p className={`mt-2 text-2xl font-bold ${accent}`}>
+            {money(totalAmount)}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border bg-white p-5 shadow-sm">
+          <p className="text-xs font-medium text-slate-500">
+            {isReceived ? "Available Brands" : "Expense Heads"}
+          </p>
+
+          <p className="mt-2 text-2xl font-bold">
+            {isReceived ? brands.length : expenseHeads.length}
+          </p>
+        </div>
+      </section>
+
+      {/* FORM + HISTORY */}
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
+
+        {/* ENTRY FORM */}
+        <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm xl:col-span-4">
+
+          <div className={`border-b p-5 ${
+            isReceived ? "bg-emerald-50" : "bg-rose-50"
+          }`}>
+            <div className="flex items-center gap-3">
+              {isReceived
+                ? <ArrowDownLeft className="text-emerald-700" size={24} />
+                : <ArrowUpRight className="text-rose-700" size={24} />
+              }
+
               <div>
-                <p className="text-xs font-semibold text-slate-500">Loaded entries</p>
-                <p className="mt-2 text-2xl font-bold tabular-nums text-slate-950">
-                  {transactions.length}
+                <h2 className="font-bold text-slate-900">
+                  {isReceived ? "Record Money Received" : "Record Payment"}
+                </h2>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  Enter the transaction details.
                 </p>
-                <p className="mt-1 text-[11px] text-slate-400">Latest records returned by the API</p>
-              </div>
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700">
-                <ReceiptText size={19} />
               </div>
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-500">
-                  {isReceived ? "Total received" : "Total payments"}
-                </p>
-                <p className={`mt-2 truncate text-2xl font-bold tabular-nums ${
-                  isReceived ? "text-emerald-700" : "text-rose-700"
-                }`}>
-                  {money(selectedTotal)}
-                </p>
-                <p className="mt-1 text-[11px] text-slate-400">Sum of currently loaded records</p>
-              </div>
-              <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                isReceived ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
-              }`}>
-                {isReceived ? <ArrowDownToLine size={19} /> : <ArrowUpFromLine size={19} />}
-              </div>
-            </div>
-          </div>
+          <form onSubmit={handleSubmit} className="space-y-4 p-5">
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold text-slate-500">Available particulars</p>
-                <p className="mt-2 text-2xl font-bold tabular-nums text-slate-950">
-                  {particulars.length}
-                </p>
-                <p className="mt-1 text-[11px] text-slate-400">
-                  Active {type.toLowerCase()} categories
-                </p>
-              </div>
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
-                <ListFilter size={19} />
-              </div>
-            </div>
-          </div>
-        </section>
+            {/* TRANSACTION DATE */}
+            <Field label="Transaction Date" required>
+              <DatePicker
+                value={form.transactionDate}
+                onChange={(date) => updateForm("transactionDate", date)}
+                min={selectedAccount?.openingDate?.slice(0, 10)}
+                required
+                className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-3 text-sm"
+              />
+            </Field>
 
-        {/* MAIN CONTENT */}
-        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
-
-          {/* ENTRY FORM */}
-          <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm xl:col-span-4">
-            <div className={`border-b px-5 py-5 sm:px-6 ${accentBg} ${accentBorder}`}>
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <p className={`text-[10px] font-bold uppercase tracking-[0.16em] ${accentText}`}>
-                    New entry
-                  </p>
-                  <h2 className="mt-1.5 text-lg font-bold tracking-tight text-slate-950">
-                    {isReceived ? "Record money received" : "Record a payment"}
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Enter the transaction details below.
-                  </p>
-                </div>
-                <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white shadow-sm ${accentText}`}>
-                  {isReceived ? <ArrowDownLeft size={22} /> : <ArrowUpRight size={22} />}
-                </div>
-              </div>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-4 p-5 sm:p-6">
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                  Transaction date <span className="text-rose-500">*</span>
-                </label>
-                <DatePicker
-  value={form.transactionDate}
-  onChange={(date) =>
-    setForm((prev) => ({
-      ...prev,
-      transactionDate: date,
-    }))
-  }
-  min={selectedAccount?.openingDate?.slice(0, 10)}
-  required
-  className="h-11 rounded-xl border border-slate-200 bg-white pl-3 text-sm"
-/>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                  Account <span className="text-rose-500">*</span>
-                </label>
-                <select
-                  required
-                  value={form.accountId}
-                  onChange={(e) => setForm({ ...form, accountId: e.target.value })}
-                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm text-slate-800 outline-none transition focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-50"
+            {/* BRAND */}
+            {isReceived && (
+              <Field label="Brand" required>
+                <SelectField
+                  value={form.brandId}
+                  onChange={(e) => updateForm("brandId", e.target.value)}
                 >
-                  <option value="">Choose an account</option>
-                  {accounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {account.name} ({account.accountType})
+                  <option value="">Select Brand</option>
+
+                  {brands.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
                     </option>
                   ))}
-                </select>
-              </div>
+                </SelectField>
+              </Field>
+            )}
 
-              {selectedAccount && !selectedAccount.openingBalanceVerified && (
-                <div className="flex gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-5 text-amber-900">
-                  <CircleAlert size={16} className="mt-0.5 shrink-0 text-amber-700" />
-                  <span>
-                    <strong>Opening balance unverified.</strong> Verify the starting balance before relying on final balance reports.
-                  </span>
-                </div>
-              )}
+            {/* EXPENSE HEAD AND PARTICULAR */}
+            {!isReceived && (
+              <>
+                <Field label="Expense Head" required>
+                  <SelectField
+                    value={form.expenseHeadId}
+                    onChange={(e) =>
+                      updateForm("expenseHeadId", e.target.value)
+                    }
+                  >
+                    <option value="">Select Expense Head</option>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                  Particular <span className="text-rose-500">*</span>
-                </label>
-                <select
-                  required
-                  value={form.particularId}
-                  onChange={(e) => setForm({ ...form, particularId: e.target.value })}
-                  className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-sm text-slate-800 outline-none transition focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-50"
-                >
-                  <option value="">Choose a particular</option>
-                  {particulars.map((item) => (
-                    <option key={item.id} value={item.id}>{item.name}</option>
-                  ))}
-                </select>
-              </div>
+                    {expenseHeads.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </SelectField>
+                </Field>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                  Amount (BDT) <span className="text-rose-500">*</span>
-                </label>
-                <div className="relative">
-                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-base font-bold text-slate-400">
-                    {"\u09F3"}
-                  </span>
-                  <Input
-                    type="number"
-                    required
-                    min="0.01"
-                    max="999999999999.99"
-                    step="0.01"
-                    value={form.amount}
-                    onChange={(e) => setForm({ ...form, amount: e.target.value })}
-                    placeholder="0.00"
-                    className={`h-14 rounded-xl border-slate-200 bg-slate-50/70 pl-9 text-xl font-bold tabular-nums shadow-none focus-visible:bg-white focus-visible:ring-4 ${
-                      isReceived
-                        ? "focus-visible:border-emerald-500 focus-visible:ring-emerald-50"
-                        : "focus-visible:border-rose-500 focus-visible:ring-rose-50"
-                    }`}
-                  />
-                </div>
-              </div>
+                <Field label="Expense Particular" required>
+                  <SelectField
+                    value={form.expenseParticularId}
+                    disabled={!form.expenseHeadId}
+                    onChange={(e) =>
+                      updateForm("expenseParticularId", e.target.value)
+                    }
+                  >
+                    <option value="">Select Expense Particular</option>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                  Narration
-                </label>
-                <textarea
-                  rows={3}
-                  maxLength={500}
-                  value={form.narration}
-                  onChange={(e) => setForm({ ...form, narration: e.target.value })}
-                  placeholder="Write transaction details..."
-                  className="w-full resize-y rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-indigo-400 focus:bg-white focus:ring-4 focus:ring-indigo-50"
-                />
-              </div>
+                    {filteredExpenseParticulars.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </SelectField>
+                </Field>
+              </>
+            )}
 
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-                  Reference <span className="font-normal text-slate-400">(optional)</span>
-                </label>
-                <Input
-                  maxLength={100}
-                  value={form.reference}
-                  onChange={(e) => setForm({ ...form, reference: e.target.value })}
-                  placeholder="Invoice / voucher / reference"
-                  className="h-11 rounded-xl border-slate-200 bg-slate-50/70 text-sm shadow-none focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-indigo-100"
-                />
-              </div>
-
-              <Button
-                type="submit"
-                disabled={saving || loading || !accounts.length || !particulars.length}
-                className={`h-12 w-full rounded-xl text-sm font-bold text-white shadow-sm transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                  isReceived
-                    ? "bg-emerald-600 hover:bg-emerald-700"
-                    : "bg-rose-600 hover:bg-rose-700"
-                }`}
+            {/* ACCOUNT */}
+            <Field
+              label={isReceived ? "Account" : "Paid From Account"}
+              required
+            >
+              <SelectField
+                value={form.accountId}
+                onChange={(e) => updateForm("accountId", e.target.value)}
               >
-                {saving ? (
-                  <>
-                    <RefreshCw size={16} className="mr-2 animate-spin" />
-                    Saving transaction...
-                  </>
-                ) : (
-                  <>
-                    <Plus size={17} className="mr-2" />
-                    {isReceived ? "Record received" : "Record payment"}
-                  </>
-                )}
-              </Button>
+                <option value="">Select Account</option>
 
-              {!accounts.length && !loading && (
-                <p className="text-center text-xs text-rose-600">No active accounts available.</p>
-              )}
+                {accounts.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} ({item.accountType})
+                  </option>
+                ))}
+              </SelectField>
+            </Field>
 
-              {!particulars.length && !loading && (
-                <p className="text-center text-xs text-rose-600">
-                  No active particulars available for this type.
-                </p>
-              )}
-            </form>
-          </section>
-
-          {/* TRANSACTION HISTORY */}
-          <section className="min-w-0 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm xl:col-span-8">
-            <div className="flex flex-col gap-4 border-b border-slate-100 p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
-              <div>
-                <div className="flex items-center gap-2">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-700">
-                    <ReceiptText size={18} />
-                  </div>
-                  <div>
-                    <h2 className="text-base font-bold text-slate-950">Transaction history</h2>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      Recent {type.toLowerCase()} records
-                    </p>
-                  </div>
-                </div>
+            {selectedAccount && !selectedAccount.openingBalanceVerified && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+                <strong>Opening balance unverified.</strong> Verify this
+                account's starting balance before relying on final reports.
               </div>
+            )}
 
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <div className="relative min-w-0 flex-1 sm:min-w-[220px]">
-                  <Search
-                    size={16}
-                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-                  />
-                  <Input
-                    type="search"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search transactions..."
-                    className="h-10 rounded-xl border-slate-200 bg-slate-50 pl-9 text-sm shadow-none focus-visible:bg-white"
-                  />
-                </div>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={loadData}
-                  disabled={loading}
-                  className="h-10 rounded-xl border-slate-200 px-3 text-xs font-semibold text-slate-700"
+            {/* PARTY NAME */}
+            {isReceived && (
+              <Field label="Party Name" required>
+                <SelectField
+                  value={form.partyId}
+                  onChange={(e) => updateForm("partyId", e.target.value)}
                 >
-                  <RefreshCw size={15} className={`mr-2 ${loading ? "animate-spin" : ""}`} />
-                  Refresh
-                </Button>
+                  <option value="">Select Party Name</option>
+
+                  {parties.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </SelectField>
+              </Field>
+            )}
+
+            {/* AMOUNT */}
+            <Field label="Amount (BDT)" required>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-slate-400">
+                  {"\u09F3"}
+                </span>
+
+                <Input
+                  type="number"
+                  required
+                  min="0.01"
+                  max="999999999999.99"
+                  step="0.01"
+                  value={form.amount}
+                  onChange={(e) => updateForm("amount", e.target.value)}
+                  placeholder="0.00"
+                  className="h-12 rounded-xl pl-9 text-lg font-bold"
+                />
               </div>
+            </Field>
+
+            {/* NARRATION */}
+            <Field label="Narration">
+              <textarea
+                rows={3}
+                maxLength={500}
+                value={form.narration}
+                onChange={(e) => updateForm("narration", e.target.value)}
+                placeholder="Write transaction details..."
+                className="w-full resize-y rounded-xl border border-slate-200 px-3 py-3 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-50"
+              />
+            </Field>
+
+            {/* REFERENCE */}
+            <Field label="Reference (Optional)">
+              <Input
+                maxLength={100}
+                value={form.reference}
+                onChange={(e) => updateForm("reference", e.target.value)}
+                placeholder="Invoice / voucher / reference"
+                className="h-11 rounded-xl"
+              />
+            </Field>
+
+            <Button
+              type="submit"
+              disabled={
+                saving ||
+                loading ||
+                !accounts.length ||
+                (isReceived
+                  ? !brands.length || !parties.length
+                  : !expenseHeads.length || !expenseParticulars.length)
+              }
+              className={`h-12 w-full rounded-xl font-bold text-white ${
+                isReceived
+                  ? "bg-emerald-600 hover:bg-emerald-700"
+                  : "bg-rose-600 hover:bg-rose-700"
+              }`}
+            >
+              {saving ? (
+                <>
+                  <RefreshCw size={16} className="mr-2 animate-spin" />
+                  Saving...
+                </>
+              ) : (
+                <>
+                  <Plus size={17} className="mr-2" />
+                  {isReceived ? "Record Received" : "Record Payment"}
+                </>
+              )}
+            </Button>
+
+            {!loading && !accounts.length && (
+              <p className="text-xs text-rose-600">
+                No active accounts available.
+              </p>
+            )}
+          </form>
+        </section>
+
+        {/* TRANSACTION HISTORY */}
+        <section className="min-w-0 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm xl:col-span-8">
+
+          <div className="flex flex-col gap-4 border-b p-5 lg:flex-row lg:items-center lg:justify-between">
+            <div>
+              <h2 className="font-bold text-slate-900">Transaction History</h2>
+
+              <p className="mt-1 text-xs text-slate-500">
+                Recent {type.toLowerCase()} records
+              </p>
             </div>
 
-            {/* DATE FILTERS */}
-            <div className="grid grid-cols-1 gap-3 border-b border-slate-100 bg-slate-50/70 p-4 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] lg:items-end lg:p-5">
-              <div>
-                <label className="mb-1.5 block text-[11px] font-semibold text-slate-500">From date</label>
-                <DatePicker
-  value={dateFrom}
-  onChange={setDateFrom}
-  className="h-10 rounded-xl border border-slate-200 bg-white pl-3 text-sm"
-/>
-              </div>
+            <div className="flex gap-2">
+              <div className="relative min-w-0 flex-1">
+                <Search
+                  size={16}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+                />
 
-              <div>
-                <label className="mb-1.5 block text-[11px] font-semibold text-slate-500">To date</label>
-                <DatePicker
-  value={dateTo}
-  onChange={setDateTo}
-  className="h-10 rounded-xl border border-slate-200 bg-white pl-3 text-sm"
-/>
+                <Input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search..."
+                  className="h-10 rounded-xl pl-9"
+                />
               </div>
-
-              <Button
-                type="button"
-                onClick={applyDateFilter}
-                className="h-10 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800"
-              >
-                Apply filter
-              </Button>
 
               <Button
                 type="button"
                 variant="outline"
-                onClick={clearDateFilter}
-                className="h-10 rounded-xl border-slate-200 bg-white px-4 text-xs font-semibold text-slate-600"
+                onClick={loadData}
+                disabled={loading}
+                className="h-10 rounded-xl"
               >
-                Clear
+                <RefreshCw
+                  size={15}
+                  className={loading ? "animate-spin" : ""}
+                />
               </Button>
             </div>
+          </div>
 
-            {/* HISTORY CONTENT */}
-            {loading ? (
-              <div className="flex min-h-72 flex-col items-center justify-center gap-3">
-                <div className="h-9 w-9 animate-spin rounded-full border-[3px] border-slate-200 border-t-indigo-600" />
-                <p className="text-xs font-medium text-slate-400">Loading transactions...</p>
-              </div>
-            ) : filteredTransactions.length === 0 ? (
-              <div className="flex min-h-72 flex-col items-center justify-center px-6 py-12 text-center">
-                <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-100 text-slate-400">
-                  <ReceiptText size={25} />
-                </div>
-                <h3 className="text-sm font-bold text-slate-800">No transactions found</h3>
-                <p className="mt-1.5 max-w-xs text-xs leading-5 text-slate-500">
-                  {transactions.length === 0
-                    ? "Your transaction history will appear here after your first entry."
-                    : "Try a different search term or date range."}
-                </p>
-              </div>
-            ) : (
-              <>
-                {/* DESKTOP TABLE */}
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="w-full min-w-[760px] text-left">
-                    <thead>
-                      <tr className="border-b border-slate-100 bg-slate-50/80 text-[10px] font-bold uppercase tracking-[0.12em] text-slate-400">
-                        <th className="px-5 py-4">Date</th>
-                        <th className="px-5 py-4">Particular</th>
-                        <th className="px-5 py-4">Account</th>
-                        <th className="px-5 py-4">Narration</th>
-                        <th className="px-5 py-4 text-right">Amount</th>
-                        <th className="px-5 py-4 text-center">Actions</th>
-                      </tr>
-                    </thead>
+          {/* DATE FILTER */}
+          <div className="grid grid-cols-1 gap-3 border-b bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto_auto] lg:items-end">
 
-                    <tbody className="divide-y divide-slate-100">
-                      {filteredTransactions.map((item) => (
-                        <tr key={item.id} className="transition-colors hover:bg-slate-50/80">
-                          <td className="whitespace-nowrap px-5 py-4 text-xs font-medium text-slate-500">
-                            {formatDate(item.transactionDate)}
-                          </td>
+            <Field label="From Date">
+              <DatePicker
+                value={dateFrom}
+                onChange={setDateFrom}
+                className="h-10 rounded-xl border border-slate-200 bg-white pl-3 text-sm"
+              />
+            </Field>
 
-                          <td className="px-5 py-4">
-                            <p className="text-sm font-semibold text-slate-800">
-                              {item.particular?.name}
-                            </p>
-                            <p className="mt-1 text-[10px] text-slate-400">
-                              {item.reference || "No reference"}
-                            </p>
-                          </td>
+            <Field label="To Date">
+              <DatePicker
+                value={dateTo}
+                onChange={setDateTo}
+                className="h-10 rounded-xl border border-slate-200 bg-white pl-3 text-sm"
+              />
+            </Field>
 
-                          <td className="px-5 py-4">
-                            <p className="text-xs font-semibold text-slate-700">
-                              {item.account?.name}
-                            </p>
-                            <p className="mt-1 text-[10px] text-slate-400">
-                              {item.account?.accountType}
-                            </p>
-                          </td>
+            <Button
+              type="button"
+              onClick={applyDateFilter}
+              className="h-10 rounded-xl bg-slate-900"
+            >
+              Apply
+            </Button>
 
-                          <td className="max-w-40 px-5 py-4">
-                            <p className="truncate text-xs text-slate-500">
-                              {item.narration || "—"}
-                            </p>
-                          </td>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={clearDateFilter}
+              className="h-10 rounded-xl"
+            >
+              Clear
+            </Button>
+          </div>
 
-                          <td className={`whitespace-nowrap px-5 py-4 text-right text-sm font-bold tabular-nums ${
-                            isReceived ? "text-emerald-700" : "text-rose-700"
-                          }`}>
-                            {isReceived ? "+" : "−"}{money(item.amount)}
-                          </td>
+          {/* TABLE */}
+          {loading ? (
+            <div className="flex min-h-64 items-center justify-center gap-3 text-sm text-slate-500">
+              <RefreshCw size={20} className="animate-spin" />
+              Loading transactions...
+            </div>
+          ) : filteredTransactions.length === 0 ? (
+            <div className="flex min-h-64 flex-col items-center justify-center p-8 text-center">
+              <ReceiptText size={32} className="mb-3 text-slate-300" />
 
-                          <td className="px-5 py-4">
-                            <div className="flex items-center justify-center gap-1.5">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => openEdit(item)}
-                                className="h-8 rounded-lg border-slate-200 px-2.5 text-xs"
-                              >
-                                <Pencil size={13} className="mr-1.5" />
-                                Edit
-                              </Button>
+              <h3 className="font-bold text-slate-800">
+                No transactions found
+              </h3>
 
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setDeletingTransaction(item)}
-                                className="h-8 rounded-lg border-rose-200 px-2.5 text-xs text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                              >
-                                <Trash2 size={13} className="mr-1.5" />
-                                Delete
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+              <p className="mt-2 text-xs text-slate-500">
+                Your transaction records will appear here.
+              </p>
+            </div>
+          ) : (
+            <>
+              <div className="hidden overflow-x-auto md:block">
+                <table className="w-full min-w-[850px] text-left">
 
-                {/* MOBILE TRANSACTION CARDS */}
-                <div className="grid gap-3 p-4 md:hidden">
-                  {filteredTransactions.map((item) => (
-                    <article
-                      key={item.id}
-                      className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-bold text-slate-900">
-                            {item.particular?.name}
+                  <thead className="bg-slate-50 text-[10px] uppercase tracking-wider text-slate-500">
+                    <tr>
+                      <th className="px-4 py-4">Date</th>
+
+                      <th className="px-4 py-4">
+                        {isReceived ? "Party / Brand" : "Expense"}
+                      </th>
+
+                      <th className="px-4 py-4">Account</th>
+                      <th className="px-4 py-4">Narration</th>
+                      <th className="px-4 py-4 text-right">Amount</th>
+                      <th className="px-4 py-4 text-center">Actions</th>
+                    </tr>
+                  </thead>
+
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredTransactions.map((item) => (
+                      <tr key={item.id} className="hover:bg-slate-50">
+
+                        <td className="whitespace-nowrap px-4 py-4 text-xs text-slate-500">
+                          {formatDate(item.transactionDate)}
+                        </td>
+
+                        <td className="px-4 py-4">
+                          <p className="text-sm font-semibold text-slate-800">
+                            {transactionName(item)}
                           </p>
-                          <p className="mt-1 text-[11px] text-slate-500">
-                            {formatDate(item.transactionDate)}
+
+                          <p className="mt-1">
+                            {renderTransactionCategory(item)}
                           </p>
-                        </div>
-                        <p className={`shrink-0 text-sm font-bold tabular-nums ${
+
+                          <p className="mt-1 text-[10px] text-slate-400">
+                            {item.reference || "No reference"}
+                          </p>
+                        </td>
+
+                        <td className="px-4 py-4 text-xs font-medium text-slate-700">
+                          {item.account?.name || "—"}
+                        </td>
+
+                        <td className="max-w-40 px-4 py-4 text-xs text-slate-500">
+                          <p className="truncate">
+                            {item.narration || "—"}
+                          </p>
+                        </td>
+
+                        <td className={`whitespace-nowrap px-4 py-4 text-right text-sm font-bold ${
                           isReceived ? "text-emerald-700" : "text-rose-700"
                         }`}>
                           {isReceived ? "+" : "−"}{money(item.amount)}
+                        </td>
+
+                        <td className="px-4 py-4">
+                          <div className="flex justify-center gap-2">
+
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => openEdit(item)}
+                              className="h-8 rounded-lg"
+                            >
+                              <Pencil size={13} className="mr-1" />
+                              Edit
+                            </Button>
+
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setDeletingTransaction(item)}
+                              className="h-8 rounded-lg border-rose-200 text-rose-700 hover:bg-rose-50"
+                            >
+                              <Trash2 size={13} className="mr-1" />
+                              Delete
+                            </Button>
+
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* MOBILE VIEW */}
+              <div className="grid gap-3 p-4 md:hidden">
+                {filteredTransactions.map((item) => (
+                  <article
+                    key={item.id}
+                    className="rounded-2xl border border-slate-200 p-4"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-bold">
+                          {transactionName(item)}
+                        </p>
+
+                        <p className="mt-1 text-xs text-slate-500">
+                          {formatDate(item.transactionDate)}
+                        </p>
+
+                        <p className="mt-1">
+                          {renderTransactionCategory(item)}
                         </p>
                       </div>
 
-                      <div className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-100 pt-3">
-                        <div className="min-w-0">
-                          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Account</p>
-                          <p className="mt-1 truncate text-xs font-medium text-slate-700">
-                            {item.account?.name || "—"}
-                          </p>
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Reference</p>
-                          <p className="mt-1 truncate text-xs font-medium text-slate-700">
-                            {item.reference || "—"}
-                          </p>
-                        </div>
-                      </div>
+                      <p className={`text-sm font-bold ${
+                        isReceived ? "text-emerald-700" : "text-rose-700"
+                      }`}>
+                        {isReceived ? "+" : "−"}{money(item.amount)}
+                      </p>
+                    </div>
+
+                    <div className="mt-3 border-t pt-3 text-xs text-slate-500">
+                      <p>Account: {item.account?.name || "—"}</p>
+
+                      <p className="mt-1">
+                        Reference: {item.reference || "—"}
+                      </p>
 
                       {item.narration && (
-                        <p className="mt-3 line-clamp-2 text-xs leading-5 text-slate-500">
-                          {item.narration}
-                        </p>
+                        <p className="mt-2">{item.narration}</p>
                       )}
+                    </div>
 
-                      <div className="mt-4 flex gap-2 border-t border-slate-100 pt-3">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => openEdit(item)}
-                          className="h-9 flex-1 rounded-xl border-slate-200 text-xs"
-                        >
-                          <Pencil size={14} className="mr-1.5" />
-                          Edit
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setDeletingTransaction(item)}
-                          className="h-9 flex-1 rounded-xl border-rose-200 text-xs text-rose-700 hover:bg-rose-50 hover:text-rose-800"
-                        >
-                          <Trash2 size={14} className="mr-1.5" />
-                          Delete
-                        </Button>
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              </>
-            )}
+                    <div className="mt-3 flex gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => openEdit(item)}
+                        className="flex-1 rounded-xl"
+                      >
+                        <Pencil size={14} className="mr-2" />
+                        Edit
+                      </Button>
 
-            <div className="flex flex-col gap-1 border-t border-slate-100 bg-slate-50/60 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <p className="text-[11px] text-slate-400">
-                Showing {filteredTransactions.length} of {transactions.length} loaded records
-              </p>
-              <p className="text-[11px] text-slate-400">
-                Maximum 500 recent records
-              </p>
-            </div>
-          </section>
-        </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setDeletingTransaction(item)}
+                        className="flex-1 rounded-xl border-rose-200 text-rose-700"
+                      >
+                        <Trash2 size={14} className="mr-2" />
+                        Delete
+                      </Button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </>
+          )}
 
+          <div className="border-t bg-slate-50 px-5 py-3 text-xs text-slate-400">
+            Showing {filteredTransactions.length} of {transactions.length} loaded records. Maximum 500 recent records.
+          </div>
+        </section>
       </div>
 
-      {/* EDIT TRANSACTION DIALOG */}
+      {/* EDIT DIALOG */}
       {editingTransaction && (
         <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-sm sm:p-6"
-          onClick={() => !updating && setEditingTransaction(null)}
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-sm"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !updating) {
+              setEditingTransaction(null);
+            }
+          }}
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-transaction-title"
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-200 bg-white shadow-2xl"
-          >
-            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white/95 px-5 py-4 backdrop-blur sm:px-6">
+          <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white shadow-2xl">
+
+            <div className="flex items-center justify-between border-b p-5">
               <div>
-                <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-indigo-600">Update record</p>
-                <h2 id="edit-transaction-title" className="mt-1 text-lg font-bold text-slate-950">
-                  Edit transaction
-                </h2>
+                <h2 className="text-lg font-bold">Edit Transaction</h2>
+
+                <p className="mt-1 text-xs text-slate-500">
+                  Update the transaction information.
+                </p>
               </div>
-              <Button
+
+              <button
                 type="button"
-                variant="ghost"
-                size="icon"
-                disabled={updating}
                 onClick={() => setEditingTransaction(null)}
-                className="rounded-xl text-slate-500"
-                aria-label="Close edit dialog"
+                disabled={updating}
+                className="rounded-lg p-2 hover:bg-slate-100"
               >
-                <X size={18} />
-              </Button>
+                <X size={19} />
+              </button>
             </div>
 
-            <form onSubmit={handleEditSubmit} className="space-y-4 p-5 sm:p-6">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">Transaction date *</label>
-                  <Input
-                    type="date"
-                    required
-                    value={editForm.transactionDate}
-                    onChange={(e) => setEditForm({ ...editForm, transactionDate: e.target.value })}
-                    className="h-11 rounded-xl border-slate-200"
-                  />
-                </div>
+            <form onSubmit={handleEditSubmit} className="space-y-4 p-5">
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">Amount (BDT) *</label>
-                  <Input
-                    type="number"
-                    required
-                    min="0.01"
-                    max="999999999999.99"
-                    step="0.01"
-                    value={editForm.amount}
-                    onChange={(e) => setEditForm({ ...editForm, amount: e.target.value })}
-                    className="h-11 rounded-xl border-slate-200 text-base font-bold tabular-nums"
-                  />
-                </div>
+              <Field label="Transaction Date" required>
+                <DatePicker
+                  value={editForm.transactionDate}
+                  onChange={(date) =>
+                    setEditForm((prev) => ({
+                      ...prev,
+                      transactionDate: date,
+                    }))
+                  }
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-3 text-sm"
+                  required
+                />
+              </Field>
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">Account *</label>
-                  <select
-                    required
-                    value={editForm.accountId}
-                    onChange={(e) => setEditForm({ ...editForm, accountId: e.target.value })}
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-50"
-                  >
-                    {editAccountOptions.map((account) => (
-                      <option key={account.id} value={account.id}>
-                        {account.name}{account.isActive === false ? " (Inactive - existing)" : ""}
+              <Field label="Account" required>
+                <SelectField
+                  value={editForm.accountId}
+                  onChange={(e) =>
+                    setEditForm({ ...editForm, accountId: e.target.value })
+                  }
+                >
+                  {editForm.accountId &&
+                    !accounts.some((a) => a.id === editForm.accountId) && (
+                      <option value={editForm.accountId}>
+                        {editingTransaction.account?.name || "Existing account (inactive)"}
                       </option>
-                    ))}
-                  </select>
-                </div>
+                    )}
 
-                <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-slate-700">Particular *</label>
-                  <select
-                    required
+                  {accounts.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </SelectField>
+              </Field>
+
+              {editingTransaction.isLegacy ? (
+                <Field label="Original Particular" required>
+                  <SelectField
                     value={editForm.particularId}
-                    onChange={(e) => setEditForm({ ...editForm, particularId: e.target.value })}
-                    className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-50"
+                    onChange={(e) =>
+                      setEditForm({ ...editForm, particularId: e.target.value })
+                    }
                   >
-                    {editParticularOptions.map((item) => (
+                    {editForm.particularId &&
+                      !legacyParticulars.some(
+                        (p) => p.id === editForm.particularId
+                      ) && (
+                        <option value={editForm.particularId}>
+                          {editingTransaction.particular?.name || "Existing particular"}
+                        </option>
+                      )}
+
+                    {legacyParticulars.map((item) => (
                       <option key={item.id} value={item.id}>
-                        {item.name}{item.isActive === false ? " (Inactive - existing)" : ""}
+                        {item.name}
                       </option>
                     ))}
-                  </select>
-                </div>
-              </div>
+                  </SelectField>
+                </Field>
+              ) : editingTransaction.type === "RECEIVED" ? (
+                <>
+                  <Field label="Brand" required>
+                    <SelectField
+                      value={editForm.brandId}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, brandId: e.target.value })
+                      }
+                    >
+                      {editForm.brandId &&
+                        !brands.some((b) => b.id === editForm.brandId) && (
+                          <option value={editForm.brandId}>
+                            {editingTransaction.brand?.name || "Existing brand"}
+                          </option>
+                        )}
 
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-700">Narration</label>
+                      {brands.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </SelectField>
+                  </Field>
+
+                  <Field label="Party Name" required>
+                    <SelectField
+                      value={editForm.partyId}
+                      onChange={(e) =>
+                        setEditForm({ ...editForm, partyId: e.target.value })
+                      }
+                    >
+                      {editForm.partyId &&
+                        !parties.some((p) => p.id === editForm.partyId) && (
+                          <option value={editForm.partyId}>
+                            {editingTransaction.party?.name || "Existing party"}
+                          </option>
+                        )}
+
+                      {parties.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </SelectField>
+                  </Field>
+                </>
+              ) : (
+                <>
+                  <Field label="Expense Head" required>
+                    <SelectField
+                      value={editForm.expenseHeadId}
+                      onChange={(e) => {
+                        const head = e.target.value;
+
+                        setEditForm((prev) => ({
+                          ...prev,
+                          expenseHeadId: head,
+                          expenseParticularId: "",
+                        }));
+                      }}
+                    >
+                      <option value="">Select Expense Head</option>
+
+                      {expenseHeads.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </SelectField>
+                  </Field>
+
+                  <Field label="Expense Particular" required>
+                    <SelectField
+                      value={editForm.expenseParticularId}
+                      disabled={!editForm.expenseHeadId}
+                      onChange={(e) =>
+                        setEditForm({
+                          ...editForm,
+                          expenseParticularId: e.target.value,
+                        })
+                      }
+                    >
+                      <option value="">Select Expense Particular</option>
+
+                      {editExpenseParticulars.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.name}
+                        </option>
+                      ))}
+                    </SelectField>
+                  </Field>
+                </>
+              )}
+
+              <Field label="Amount (BDT)" required>
+                <Input
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  required
+                  value={editForm.amount}
+                  onChange={(e) =>
+                    setEditForm({ ...editForm, amount: e.target.value })
+                  }
+                  className="h-11 rounded-xl"
+                />
+              </Field>
+
+              <Field label="Narration">
                 <textarea
                   rows={3}
                   maxLength={500}
                   value={editForm.narration}
-                  onChange={(e) => setEditForm({ ...editForm, narration: e.target.value })}
-                  className="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:border-indigo-400 focus:ring-4 focus:ring-indigo-50"
+                  onChange={(e) =>
+                    setEditForm({ ...editForm, narration: e.target.value })
+                  }
+                  className="w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-indigo-400"
                 />
-              </div>
+              </Field>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-slate-700">Reference</label>
-              <DatePicker
-  value={editForm.transactionDate}
-  onChange={(date) =>
-    setEditForm((prev) => ({
-      ...prev,
-      transactionDate: date,
-    }))
-  }
-  required
-  className="h-11 rounded-xl border border-slate-200 bg-white pl-3 text-sm"
-/>
-              </div>
+              <Field label="Reference">
+                <Input
+                  maxLength={100}
+                  value={editForm.reference}
+                  onChange={(e) =>
+                    setEditForm({ ...editForm, reference: e.target.value })
+                  }
+                  className="h-11 rounded-xl"
+                />
+              </Field>
 
-              <div className="flex flex-col-reverse gap-2 border-t border-slate-100 pt-4 sm:flex-row sm:justify-end">
+              <div className="flex flex-col-reverse gap-2 border-t pt-4 sm:flex-row sm:justify-end">
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={updating}
                   onClick={() => setEditingTransaction(null)}
-                  className="h-11 rounded-xl px-5"
+                  disabled={updating}
+                  className="rounded-xl"
                 >
                   Cancel
                 </Button>
+
                 <Button
                   type="submit"
                   disabled={updating}
-                  className="h-11 rounded-xl bg-indigo-600 px-5 text-white hover:bg-indigo-700"
+                  className="rounded-xl bg-indigo-600 text-white hover:bg-indigo-700"
                 >
-                  {updating ? (
-                    <>
-                      <RefreshCw size={15} className="mr-2 animate-spin" />
-                      Updating...
-                    </>
-                  ) : (
-                    "Save changes"
-                  )}
+                  {updating ? "Updating..." : "Save Changes"}
                 </Button>
               </div>
             </form>
@@ -1229,46 +1467,43 @@ export default function TransactionsPage() {
         </div>
       )}
 
-      {/* DELETE CONFIRMATION DIALOG */}
+      {/* DELETE DIALOG */}
       {deletingTransaction && (
-        <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-sm"
-          onClick={() => !deleting && setDeletingTransaction(null)}
-        >
-          <div
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="delete-transaction-title"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-5 shadow-2xl sm:p-6"
-          >
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl">
+
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
-              <Trash2 size={21} />
+              <Trash2 size={22} />
             </div>
 
-            <h2 id="delete-transaction-title" className="text-lg font-bold text-slate-950">
-              Delete transaction?
-            </h2>
+            <h2 className="text-lg font-bold">Delete Transaction?</h2>
+
             <p className="mt-2 text-sm leading-6 text-slate-500">
-              Are you sure you want to permanently delete this transaction? This action cannot be undone.
+              Are you sure you want to permanently delete this transaction?
+              This action cannot be undone.
             </p>
 
-            <div className="mt-5 space-y-3 rounded-2xl border border-slate-100 bg-slate-50 p-4">
-              <div className="flex items-start justify-between gap-3 text-sm">
+            <div className="mt-4 space-y-3 rounded-xl bg-slate-50 p-4 text-sm">
+              <div className="flex justify-between gap-3">
                 <span className="text-slate-500">Particular</span>
-                <span className="text-right font-semibold text-slate-800">
-                  {deletingTransaction.particular?.name}
+
+                <span className="text-right font-semibold">
+                  {transactionName(deletingTransaction)}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-3 text-sm">
+
+              <div className="flex justify-between gap-3">
                 <span className="text-slate-500">Date</span>
-                <span className="font-medium text-slate-800">
+
+                <span>
                   {formatDate(deletingTransaction.transactionDate)}
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-3 text-sm">
+
+              <div className="flex justify-between gap-3">
                 <span className="text-slate-500">Amount</span>
-                <span className="font-bold tabular-nums text-slate-950">
+
+                <span className="font-bold">
                   {money(deletingTransaction.amount)}
                 </span>
               </div>
@@ -1278,34 +1513,26 @@ export default function TransactionsPage() {
               <Button
                 type="button"
                 variant="outline"
-                disabled={deleting}
                 onClick={() => setDeletingTransaction(null)}
-                className="h-11 rounded-xl px-5"
+                disabled={deleting}
+                className="rounded-xl"
               >
                 Cancel
               </Button>
+
               <Button
                 type="button"
-                disabled={deleting}
                 onClick={handleDelete}
-                className="h-11 rounded-xl bg-rose-600 px-5 text-white hover:bg-rose-700 disabled:opacity-50"
+                disabled={deleting}
+                className="rounded-xl bg-rose-600 text-white hover:bg-rose-700"
               >
-                {deleting ? (
-                  <>
-                    <RefreshCw size={15} className="mr-2 animate-spin" />
-                    Deleting...
-                  </>
-                ) : (
-                  <>
-                    <Trash2 size={15} className="mr-2" />
-                    Yes, delete
-                  </>
-                )}
+                {deleting ? "Deleting..." : "Yes, Delete"}
               </Button>
             </div>
           </div>
         </div>
       )}
+
     </main>
   );
 }

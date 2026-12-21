@@ -1,3 +1,4 @@
+
 import { NextResponse } from "next/server";
 import prisma from "../../../../lib/prisma";
 
@@ -106,7 +107,6 @@ function serializeTotals(record) {
   return {
     totalReceived: formatMoney(record.received),
     totalPayment: formatMoney(record.payment),
-
     transferIn: formatMoney(record.transferIn),
     transferOut: formatMoney(record.transferOut),
 
@@ -128,17 +128,18 @@ function serializeBreakdown(record) {
   };
 }
 
-function addParticular(map, transaction, amount) {
-  if (!map.has(transaction.particularId)) {
-    map.set(transaction.particularId, {
-      particularId: transaction.particularId,
-      name: transaction.particular.name,
+function addParticular(map, key, id, name, amount, extra = {}) {
+  if (!map.has(key)) {
+    map.set(key, {
+      particularId: id,
+      name,
+      ...extra,
       amount: 0n,
       transactionCount: 0,
     });
   }
 
-  const record = map.get(transaction.particularId);
+  const record = map.get(key);
 
   record.amount += amount;
   record.transactionCount += 1;
@@ -162,8 +163,114 @@ function serializeParticular(record) {
   return {
     particularId: record.particularId,
     name: record.name,
+
+    ...(record.headName
+      ? { headName: record.headName }
+      : {}),
+
+    ...(record.brandName
+      ? { brandName: record.brandName }
+      : {}),
+
     totalAmount: formatMoney(record.amount),
     transactionCount: record.transactionCount,
+  };
+}
+
+// ======================================================
+// BRAND COLLECTION HELPERS
+// ======================================================
+
+function addBrandCollection(map, brand, amount) {
+  if (!brand) return;
+
+  if (!map.has(brand.id)) {
+    map.set(brand.id, {
+      brandId: brand.id,
+      brandName: brand.name,
+      amount: 0n,
+      transactionCount: 0,
+    });
+  }
+
+  const record = map.get(brand.id);
+
+  record.amount += amount;
+  record.transactionCount += 1;
+}
+
+function serializeBrandCollection(map) {
+  const brands = [...map.values()]
+    .sort((a, b) =>
+      a.brandName.localeCompare(b.brandName)
+    )
+    .map((item) => ({
+      brandId: item.brandId,
+      brandName: item.brandName,
+      totalReceived: formatMoney(item.amount),
+      transactionCount: item.transactionCount,
+    }));
+
+  const combined = [...map.values()].reduce(
+    (total, item) => total + item.amount,
+    0n
+  );
+
+  return {
+    brands,
+    combinedTotal: formatMoney(combined),
+    totalTransactions: brands.reduce(
+      (total, item) => total + item.transactionCount,
+      0
+    ),
+  };
+}
+
+// ======================================================
+// EXPENSE HEAD HELPERS
+// ======================================================
+
+function addExpenseHead(map, expenseParticular, amount) {
+  const head = expenseParticular?.expenseHead;
+
+  if (!head) return;
+
+  if (!map.has(head.id)) {
+    map.set(head.id, {
+      expenseHeadId: head.id,
+      expenseHeadName: head.name,
+      amount: 0n,
+      transactionCount: 0,
+    });
+  }
+
+  const record = map.get(head.id);
+
+  record.amount += amount;
+  record.transactionCount += 1;
+}
+
+function serializeExpenseHeads(map) {
+  const heads = [...map.values()]
+    .sort((a, b) => b.amount > a.amount ? 1 :
+      b.amount < a.amount ? -1 :
+      a.expenseHeadName.localeCompare(b.expenseHeadName))
+    .map((item) => ({
+      expenseHeadId: item.expenseHeadId,
+      expenseHeadName: item.expenseHeadName,
+      totalPayment: formatMoney(item.amount),
+      transactionCount: item.transactionCount,
+    }));
+
+  const total = [...map.values()].reduce(
+    (sum, item) => sum + item.amount,
+    0n
+  );
+
+  return {
+    totalExpenseHeads: heads.length,
+    totalPayment: formatMoney(total),
+    heads,
   };
 }
 
@@ -230,6 +337,7 @@ export async function GET(request) {
       transactions,
       transfers,
       particulars,
+      parties,
       balanceReport,
     ] = await Promise.all([
       prisma.transaction.findMany({
@@ -274,6 +382,34 @@ export async function GET(request) {
             select: {
               id: true,
               name: true,
+            },
+          },
+
+          brand: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+
+          party: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+
+          expenseParticular: {
+            select: {
+              id: true,
+              name: true,
+
+              expenseHead: {
+                select: {
+                  id: true,
+                  name: true,
+                },
+              },
             },
           },
         },
@@ -346,6 +482,21 @@ export async function GET(request) {
         },
       }),
 
+      prisma.party.findMany({
+        where: {
+          isActive: true,
+        },
+
+        select: {
+          id: true,
+          name: true,
+        },
+
+        orderBy: {
+          name: "asc",
+        },
+      }),
+
       buildCashbookReport(balanceFilters),
     ]);
 
@@ -364,6 +515,13 @@ export async function GET(request) {
     const paymentMap = new Map();
     const receivedMap = new Map();
     const dayPaymentMap = new Map();
+
+    // NEW ANALYTICS
+    const monthlyBrandMap = new Map();
+    const dailyBrandMap = new Map();
+
+    const monthlyExpenseHeadMap = new Map();
+    const dailyExpenseHeadMap = new Map();
 
     const activities = [];
     const dayPayments = [];
@@ -401,13 +559,15 @@ export async function GET(request) {
       );
 
       const amount = toPaisa(transaction.amount);
-
       const type = transaction.type;
 
       const accountType =
         transaction.account.accountType;
 
-      if (dailyMap.has(date)) {
+      const isMonthTransaction = dailyMap.has(date);
+      const isSelectedDay = date === selectedDate;
+
+      if (isMonthTransaction) {
         addTransaction(monthTotals, type, amount);
 
         addTransaction(
@@ -422,14 +582,88 @@ export async function GET(request) {
           amount
         );
 
-        addParticular(
-          type === "PAYMENT" ? paymentMap : receivedMap,
-          transaction,
-          amount
-        );
+        // ============================================
+        // BRAND COLLECTION - MONTH
+        // Only RECEIVED transactions with a brand
+        // ============================================
+
+        if (type === "RECEIVED" && transaction.brand) {
+          addBrandCollection(
+            monthlyBrandMap,
+            transaction.brand,
+            amount
+          );
+        }
+
+        // ============================================
+        // EXPENSE HEAD ANALYSIS - MONTH
+        // Only PAYMENT transactions
+        // ============================================
+
+        if (
+          type === "PAYMENT" &&
+          transaction.expenseParticular?.expenseHead
+        ) {
+          addExpenseHead(
+            monthlyExpenseHeadMap,
+            transaction.expenseParticular,
+            amount
+          );
+        }
+
+        // ============================================
+        // PAYMENT / RECEIVED PARTICULAR ANALYSIS
+        // ============================================
+
+        if (type === "PAYMENT") {
+          if (transaction.expenseParticular) {
+            addParticular(
+              paymentMap,
+              `expense:${transaction.expenseParticular.id}`,
+              transaction.expenseParticular.id,
+              transaction.expenseParticular.name,
+              amount,
+              {
+                headName:
+                  transaction.expenseParticular.expenseHead?.name || "",
+              }
+            );
+          } else if (transaction.particular) {
+            addParticular(
+              paymentMap,
+              `legacy:${transaction.particular.id}`,
+              transaction.particular.id,
+              transaction.particular.name,
+              amount
+            );
+          }
+        } else if (transaction.party) {
+          addParticular(
+            receivedMap,
+            `party:${transaction.party.id}`,
+            transaction.party.id,
+            transaction.party.name,
+            amount,
+            {
+              brandName: transaction.brand?.name || "",
+            }
+          );
+        } else if (transaction.particular) {
+          addParticular(
+            receivedMap,
+            `legacy:${transaction.particular.id}`,
+            transaction.particular.id,
+            transaction.particular.name,
+            amount
+          );
+        }
       }
 
-      if (date !== selectedDate) continue;
+      // ==============================================
+      // SELECTED DAY ANALYTICS
+      // ==============================================
+
+      if (!isSelectedDay) continue;
 
       addTransaction(dayTotals, type, amount);
 
@@ -439,13 +673,69 @@ export async function GET(request) {
         amount
       );
 
+      // BRAND COLLECTION - SELECTED DAY
+
+      if (type === "RECEIVED" && transaction.brand) {
+        addBrandCollection(
+          dailyBrandMap,
+          transaction.brand,
+          amount
+        );
+      }
+
+      // EXPENSE HEAD ANALYSIS - SELECTED DAY
+
+      if (
+        type === "PAYMENT" &&
+        transaction.expenseParticular?.expenseHead
+      ) {
+        addExpenseHead(
+          dailyExpenseHeadMap,
+          transaction.expenseParticular,
+          amount
+        );
+      }
+
+      const counterpartyName =
+        type === "RECEIVED"
+          ? (
+              transaction.party?.name ||
+              transaction.particular?.name ||
+              "Received"
+            )
+          : (
+              transaction.expenseParticular?.name ||
+              transaction.particular?.name ||
+              "Payment"
+            );
+
       const entry = {
         id: transaction.id,
         date,
         type,
 
-        particularId: transaction.particularId,
-        particularName: transaction.particular.name,
+        particularId:
+          transaction.expenseParticular?.id ||
+          transaction.party?.id ||
+          transaction.particularId ||
+          null,
+
+        particularName: counterpartyName,
+
+        brandId: transaction.brand?.id || null,
+        brandName: transaction.brand?.name || "",
+
+        partyId: transaction.party?.id || null,
+        partyName: transaction.party?.name || "",
+
+        expenseParticularId:
+          transaction.expenseParticular?.id || null,
+
+        expenseParticularName:
+          transaction.expenseParticular?.name || "",
+
+        expenseHeadName:
+          transaction.expenseParticular?.expenseHead?.name || "",
 
         accountId: transaction.accountId,
         accountName: transaction.account.name,
@@ -453,13 +743,13 @@ export async function GET(request) {
 
         from:
           type === "RECEIVED"
-            ? transaction.particular.name
+            ? counterpartyName
             : transaction.account.name,
 
         to:
           type === "RECEIVED"
             ? transaction.account.name
-            : transaction.particular.name,
+            : counterpartyName,
 
         amount: formatMoney(amount),
 
@@ -474,11 +764,27 @@ export async function GET(request) {
       if (type === "PAYMENT") {
         dayPayments.push(entry);
 
-        addParticular(
-          dayPaymentMap,
-          transaction,
-          amount
-        );
+        if (transaction.expenseParticular) {
+          addParticular(
+            dayPaymentMap,
+            `expense:${transaction.expenseParticular.id}`,
+            transaction.expenseParticular.id,
+            transaction.expenseParticular.name,
+            amount,
+            {
+              headName:
+                transaction.expenseParticular.expenseHead?.name || "",
+            }
+          );
+        } else if (transaction.particular) {
+          addParticular(
+            dayPaymentMap,
+            `legacy:${transaction.particular.id}`,
+            transaction.particular.id,
+            transaction.particular.name,
+            amount
+          );
+        }
       } else {
         dayReceived.push(entry);
       }
@@ -582,20 +888,86 @@ export async function GET(request) {
       .map(serializeParticular);
 
     // ==================================================
+    // NEW ANALYTICS SERIALIZATION
+    // ==================================================
+
+    const brandCollection =
+      serializeBrandCollection(monthlyBrandMap);
+
+    const dayBrandCollection =
+      serializeBrandCollection(dailyBrandMap);
+
+    const expenseHeadAnalysis =
+      serializeExpenseHeads(monthlyExpenseHeadMap);
+
+    const dayExpenseHeadAnalysis =
+      serializeExpenseHeads(dailyExpenseHeadMap);
+
+    // ==================================================
+    // ACCOUNT-WISE BALANCES
+    // ==================================================
+
+    const summary = balanceReport.summary;
+
+    const accountBalances = (
+      balanceReport.accounts || []
+    ).map((account) => ({
+      id: account.id,
+      name: account.name,
+      accountType: account.accountType,
+      isActive: account.isActive,
+      openingDate: account.openingDate,
+      openingBalance: account.openingBalance,
+      openingBalanceAtPeriodStart:
+        account.openingBalanceAtPeriodStart,
+      totalReceived: account.totalReceived,
+      totalPayment: account.totalPayment,
+      transferIn: account.transferIn,
+      transferOut: account.transferOut,
+      closingBalance: account.closingBalance,
+      openingBalanceVerified:
+        account.openingBalanceVerified,
+      verificationStatus: account.verificationStatus,
+    }));
+
+    // ==================================================
     // PARTICULAR PERFORMANCE
     // ==================================================
 
-    const performance = particulars.map((particular) => {
-      const record = receivedMap.get(particular.id);
+    const performance = [
+      ...particulars.map((particular) => {
+        const record = receivedMap.get(
+          `legacy:${particular.id}`
+        );
 
-      return {
-        particularId: particular.id,
-        name: particular.name,
-        amount: record?.amount ?? 0n,
-        transactionCount:
-          record?.transactionCount ?? 0,
-      };
-    });
+        return {
+          particularId: particular.id,
+          name: particular.name,
+          amount: record?.amount ?? 0n,
+          transactionCount:
+            record?.transactionCount ?? 0,
+        };
+      }),
+
+      ...parties.map((party) => {
+        const record = receivedMap.get(
+          `party:${party.id}`
+        );
+
+        return {
+          particularId: party.id,
+          name: party.name,
+
+          ...(record?.brandName
+            ? { brandName: record.brandName }
+            : {}),
+
+          amount: record?.amount ?? 0n,
+          transactionCount:
+            record?.transactionCount ?? 0,
+        };
+      }),
+    ];
 
     const positive = performance
       .filter((item) => item.amount > 0n)
@@ -603,7 +975,9 @@ export async function GET(request) {
 
     const zero = performance
       .filter((item) => item.amount === 0n)
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .sort((a, b) =>
+        a.name.localeCompare(b.name)
+      );
 
     const lowest = [...positive]
       .sort(ascending)
@@ -629,9 +1003,11 @@ export async function GET(request) {
       transfers: dayTransfers,
 
       paymentByParticular: dayExpenses,
-    };
 
-    const summary = balanceReport.summary;
+      // NEW DAILY ANALYTICS
+      brandCollection: dayBrandCollection,
+      expenseHeadAnalysis: dayExpenseHeadAnalysis,
+    };
 
     return NextResponse.json(
       {
@@ -667,6 +1043,15 @@ export async function GET(request) {
             summary.unverifiedActiveAccounts,
         },
 
+        // NEW ACCOUNT ANALYTICS
+        accountBalances,
+
+        // NEW BRAND ANALYTICS
+        brandCollection,
+
+        // NEW EXPENSE HEAD ANALYTICS
+        expenseHeadAnalysis,
+
         dayOverview,
 
         todayOverview:
@@ -684,6 +1069,10 @@ export async function GET(request) {
           breakdown: serializeBreakdown(
             monthBreakdown
           ),
+
+          // NEW MONTHLY ANALYTICS
+          brandCollection,
+          expenseHeadAnalysis,
         },
 
         dailyActivity: [...dailyMap.entries()].map(
@@ -698,6 +1087,9 @@ export async function GET(request) {
           highestExpense: expenses[0] || null,
           topExpenses: expenses.slice(0, 5),
           expenses,
+
+          // NEW EXPENSE HEAD ANALYSIS
+          expenseHeadAnalysis,
         },
 
         receivedPerformance: {

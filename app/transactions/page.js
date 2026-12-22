@@ -130,6 +130,7 @@ export default function TransactionsPage() {
   const [success, setSuccess] = useState("");
 
   const [search, setSearch] = useState("");
+  const [brandFilter, setBrandFilter] = useState("ALL");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [appliedFrom, setAppliedFrom] = useState("");
@@ -585,12 +586,22 @@ export default function TransactionsPage() {
   }
 
   // SEARCH
-  const filteredTransactions = useMemo(() => {
-    const query = search.toLowerCase().trim();
+// SEARCH + BRAND FILTER
+const filteredTransactions = useMemo(() => {
+  let result = transactions;
 
-    if (!query) return transactions;
+  // Brand filter applies ONLY to Received
+  if (isReceived && brandFilter !== "ALL") {
+    result = result.filter(
+      (item) => item.brand?.id === brandFilter
+    );
+  }
 
-    return transactions.filter((item) => {
+  // Search filter
+  const query = search.toLowerCase().trim();
+
+  if (query) {
+    result = result.filter((item) => {
       const values = [
         item.account?.name,
         item.brand?.name,
@@ -604,9 +615,14 @@ export default function TransactionsPage() {
 
       return values
         .filter(Boolean)
-        .some((value) => String(value).toLowerCase().includes(query));
+        .some((value) =>
+          String(value).toLowerCase().includes(query)
+        );
     });
-  }, [transactions, search]);
+  }
+
+  return result;
+}, [transactions, search, brandFilter, isReceived]);
 
   const totalAmount = transactions.reduce(
     (sum, item) => sum + Number(item.amount),
@@ -998,6 +1014,39 @@ export default function TransactionsPage() {
               </Button>
             </div>
           </div>
+
+{/* BRAND FILTER - RECEIVED ONLY */}
+{isReceived && (
+  <div className="flex flex-col gap-3 border-b bg-white p-4 sm:flex-row sm:items-end">
+    <div className="w-full sm:max-w-xs">
+      <Field label="Filter by Brand">
+        <select
+          value={brandFilter}
+          onChange={(e) => setBrandFilter(e.target.value)}
+          className="h-10 w-full rounded-lg border border-gray-300 bg-white px-3 text-sm text-gray-700 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+        >
+          <option value="ALL">Both Brands (All)</option>
+
+          {brands
+            ?.filter((brand) => brand.isActive)
+            .map((brand) => (
+              <option key={brand.id} value={brand.id}>
+                {brand.name}
+              </option>
+            ))}
+        </select>
+      </Field>
+    </div>
+
+    <button
+      type="button"
+      onClick={() => setBrandFilter("ALL")}
+      className="h-10 rounded-lg border border-gray-300 bg-gray-50 px-4 text-sm font-medium text-gray-700 transition hover:bg-gray-100"
+    >
+      Reset Filter
+    </button>
+  </div>
+)}
 
           {/* DATE FILTER */}
           <div className="grid grid-cols-1 gap-3 border-b bg-slate-50 p-4 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto_auto] lg:items-end">

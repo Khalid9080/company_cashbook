@@ -29,7 +29,7 @@ const mainLinks = [
 
 const managementLinks = [
   { label: "Reports", href: "/reports", icon: ChartNoAxesCombined },
-  { label: "Particulars", icon: Tags },
+  { label: "Particulars", href: "/particulars", icon: Tags },
   { label: "Settings", icon: Settings },
 ];
 
